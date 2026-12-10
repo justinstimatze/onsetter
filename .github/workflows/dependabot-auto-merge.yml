@@ -1,8 +1,10 @@
 name: dependabot-auto-merge
-# Auto-merge Dependabot PRs once the `ci` workflow passes. `workflow_run` fires only after `ci`
-# concludes, so the merge is gated on a real green run rather than on timing. Major bumps are left
-# alone — the major is parsed from the PR title, and an unparseable or grouped title is treated as
-# manual review. Standalone: it does not touch ci.yml.
+# Merge a Dependabot PR once the `ci` workflow has passed on it, unless the
+# bump crosses a major version (parsed from the PR title; grouped or unparseable
+# titles stay open for a person). Runs on workflow_run because GitHub blocks
+# pull_request_target on public repos by default. Uses --auto so any other
+# required checks in a ruleset still gate the merge; repos with no ruleset
+# merge directly, since CI has already passed by the time this runs.
 on:
   workflow_run:
     workflows: ["ci"]
@@ -18,7 +20,7 @@ jobs:
       github.event.workflow_run.actor.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - name: Merge the PR if CI passed and it's a non-major bump
+      - name: Merge the PR if it is a non-major bump
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -28,9 +30,11 @@ jobs:
           pr=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number,title --jq '.[0] // empty')
           [ -n "$pr" ] || { echo "no open PR for $BRANCH"; exit 0; }
           num=$(echo "$pr" | jq -r .number); title=$(echo "$pr" | jq -r .title)
-          from=$(echo "$title" | sed -nE 's/.* from ([0-9]+)\.[0-9].* to .*/\1/p')
-          to=$(echo "$title"   | sed -nE 's/.* to ([0-9]+)\.[0-9].*/\1/p')
-          if [ -z "$from" ] || [ -z "$to" ]; then echo "unparseable title, manual: $title"; exit 0; fi
-          if [ "$from" != "$to" ]; then echo "major bump $from->$to, manual: $title"; exit 0; fi
+          read -r fmaj fmin tmaj tmin < <(echo "$title" | sed -nE 's/.* from [^0-9]*([0-9]+)\.([0-9]+).* to [^0-9]*([0-9]+)\.([0-9]+).*/\1 \2 \3 \4/p') || true
+          if [ -z "${fmaj:-}" ]; then echo "unparseable title, left for review: $title"; exit 0; fi
+          if [ "$fmaj" != "$tmaj" ] || { [ "$fmaj" = 0 ] && [ "$fmin" != "$tmin" ]; }; then
+            echo "major bump, left for review: $title"; exit 0
+          fi
           echo "merging #$num: $title"
-          gh pr merge "$num" --repo "$REPO" --squash --delete-branch
+          gh pr merge "$num" --repo "$REPO" --squash --delete-branch --auto \
+            || gh pr merge "$num" --repo "$REPO" --squash --delete-branch
