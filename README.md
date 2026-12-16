@@ -895,6 +895,26 @@ vocabulary still takes (`block: true` is the one opt-in exception, scoped to
 `PostToolUse` versus `PreToolUse`: its note arrives after the write has
 already landed, this one before.
 
+Closest built in: Claude Code's own path-scoped rules, files in
+`.claude/rules/` with a `paths:` field
+([memory docs](https://code.claude.com/docs/en/memory#path-specific-rules)),
+added in Claude Code 2.0.64 (December 2025). A matching rule loads into
+context when Claude reads or writes a file its globs cover, and stays there.
+That is the right tool for an ask that needs only `in:`/`not-in:`, and it
+needs no hook. It matches on the path alone, though, and loads on the first
+read rather than at the write. Everything here that looks at what is being
+written (`when:`, `added:`, `removed:`, `has:`, `evokes:`) or at a tool other
+than the file tools has no native equivalent. On the author's machine, 48 of
+70 asks use one of those content gates, 17 more gate on an event, and 5 are
+path-only, which native rules could carry instead.
+
+Closest third-party: [AndurilCode/ctx](https://github.com/AndurilCode/ctx)
+(MIT), whose `context-inject.mjs` hook injects text chosen by tool, path,
+command and content patterns. Its rules live in one
+`.claude/context-rules.json` rather than as prose beside the code they
+govern, and it has nothing like `replay` for testing a gate before trusting
+it.
+
 The 55.0% at the top of this page is from **TRACE** — *Getting Better at
 Working With You: Compiling User Corrections into Runtime Enforcement for
 Coding Agents*, Zhou et al., Notre Dame / IBM Research / Tencent AI Lab
