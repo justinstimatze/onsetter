@@ -2,6 +2,26 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **The plugin's `mcp_tool` hook now sets `"onFailure": "continue"`**
+  (`hooks/hooks.json`). Claude Code 2.1.353's changelog says an `mcp_tool`
+  hook blocks the action it guards "in some cases" when its server's
+  connection or session is lost, unless the hook sets that field; 2.1.354's
+  says it retries instead. onsetter's rule for its own hook path is that a
+  hook which can't answer never stands in front of the call, so the template
+  now says so outright and stops depending on which version's default is in
+  force. `TestPluginMCPToolHooksContinueOnFailure` pins the field on every
+  `mcp_tool` hook in the template. `TestLivePluginDeadServerDoesNotBlock`
+  (gated on `ONSETTER_LIVE_CLAUDE=1`, since it spends model calls) was run on
+  2026-12-22 against Claude Code 2.1.357 with `claude -p --plugin-dir` and
+  two broken servers, one that exits before speaking and one that exits
+  when its tool is called: with the shipped template the guarded Write
+  landed in both; with the field flipped to `"block"` it was refused in
+  both, which is the control showing the dead server registers as a hook
+  failure at all; with the field removed it also landed in both, so on
+  2.1.357 this change makes no observable difference in those two cases.
+  2.1.353 itself was not run. `onsetter install` is unaffected: it writes
+  `type: "command"` hooks, whose failures were already non-blocking.
+
 - **`AUDIT.md`: an independent, adversarial pressure-test of
   `CUSTOM_EVAL.md`'s 36-scenario benchmark, run by two agents dispatched
   together with no visibility into each other's prompt or findings, against

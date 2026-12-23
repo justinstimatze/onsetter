@@ -20,6 +20,7 @@
             "server": "plugin:onsetter:onsetter",
             "tool": "hook",
             "timeout": 5,
+            "onFailure": "continue",
             "input": {
               "session_id": "${session_id}",
               "tool_name": "${tool_name}",
