@@ -56,13 +56,17 @@ response leaves the machine, and a failure of any kind (Ollama not running,
 the request timing out) makes the `evokes:` ask not fire; it never blocks the
 edit or surfaces an error to the model.
 
-**What it writes.** Two files per session under `~/.cache/onsetter/sessions/`:
+**What it writes.** Files per session under `~/.cache/onsetter/sessions/`:
 one holding rule-identity hashes and how many times each has fired, and a
 `.paths` sidecar holding the absolute
 path of every file `Write`, `Edit`, or the `Bash` touch-observer has seen
 written this session — no file contents, no prompt text, no shell command
 text, just the paths themselves, kept only so `untouched:` can answer "was
-this file's counterpart touched." `onsetter install` writes
+this file's counterpart touched." Under the plugin's `mcp_tool` hook there is
+a third, a `.calls` journal: one line per tool call that fired an ask or
+touched a new path, holding the call's `tool_use_id`, the same hashes and
+that one path, so a call Claude Code retries is answered as its first attempt
+was. `onsetter install` writes
 `~/.claude/settings.local.json` and
 leaves a timestamped backup beside it. `onsetter warm` writes
 `~/.cache/onsetter/embeddings.json`: the literal text of every `evokes:`

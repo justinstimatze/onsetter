@@ -2,6 +2,45 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **A retried `mcp_tool` hook call now gets the answer its first attempt
+  would have.** Claude Code 2.1.354's changelog says `mcp_tool` hooks are
+  retried, "so they may run twice", when their server restarts or its
+  connection keeps dropping. `onsetter serve` was not safe to run twice for
+  one tool call: `TestServeRetryOfOneToolCallGetsTheSameAnswer` calls the
+  hook tool twice with the same arguments across a server restart and throws
+  the first reply away, and before this change the second reply had lost the
+  reminder (already recorded as shown), lost an `untouched:` ask about the
+  file in hand (already recorded as touched), marked the inspection "asked
+  1× already", and left its count at 2 for the next call. The template
+  (`hooks/hooks.json`) now sends `"tool_use_id": "${tool_use_id}"`, and the
+  session store keeps a journal, `<session>.calls`, of what each tool call's
+  attempt recorded and touched. A second attempt under the same id has those
+  taken back out of its view and does not record again, so it answers as the
+  first did and the call counts once. Two different tool calls making the
+  same edit still count as two
+  (`TestServeTwoDifferentToolCallsStillCountAsTwo`), and a call with no id,
+  an empty one, or a literal `${tool_use_id}` nobody substituted is never
+  taken for a retry (`TestServeCallsWithNoUsableIDAreNeverTreatedAsRetries`).
+  Only `serve` reads the id. `onsetter hook` ignores it, because command
+  hooks are not retried and a session wired both ways runs both transports
+  under one id. The cost, from `go test ./internal/session -bench
+  'Rewind|Journal' -count 3` on an i7-11700K: 5.5–5.6 µs for the lookup
+  every call with an id pays, measured as a miss against a journal past its
+  8 KiB tail, and 3.7 µs for the append a call pays when it fires or touches
+  a new path; `BenchmarkServeOverOneConnection`, which sends no id and so
+  pays neither, ran at 173–176 µs per call in the same session. What was
+  seen live, from `TestLivePluginRetryAfterLostReply` (gated on
+  `ONSETTER_LIVE_CLAUDE=1`) run on 2026-12-23 against Claude Code 2.1.357
+  with the real `onsetter serve` behind a proxy that lets the first hook call
+  finish, drops its reply and exits: the server received a substituted
+  `toolu_…` id, so the template's placeholder works; and Claude Code did
+  **not** call the hook a second time. Its debug log shows `mcp_tool hook
+  error: Connection closed` and the Write went ahead with no note. So the
+  double run this guards against was reproduced in-process only, and which
+  losses 2.1.357 does retry is not known. One loss is left as it was: in
+  that live run the reminder was recorded as shown and never delivered, and
+  with no retry there is no second attempt to give it back to.
+
 - **The plugin's `mcp_tool` hook now sets `"onFailure": "continue"`**
   (`hooks/hooks.json`). Claude Code 2.1.353's changelog says an `mcp_tool`
   hook blocks the action it guards "in some cases" when its server's

@@ -16,8 +16,10 @@
 package session
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,6 +39,10 @@ import (
 // an ask can gate on "you changed this and not that". That set is only what
 // onsetter saw go past: a file rewritten by a shell command never reaches a
 // PreToolUse hook on Write or Edit, so it counts as untouched.
+//
+// A third sibling file is a journal of what each tool call's attempt changed,
+// so a retried attempt can be answered as if the first had never run. See
+// Rewind.
 type Store struct {
 	path    string
 	seen    map[string]int
@@ -244,6 +250,128 @@ func (s *Store) Touch(path string) {
 	_, _ = f.WriteString(path + "\n")
 }
 
+// call is one journal line: what a single tool call's hook attempt was about
+// to change in this store. Keys are the occurrence keys it recorded; Touched
+// is the path it marked written, set only when that path was new.
+type call struct {
+	ID      string   `json:"id"`
+	Keys    []string `json:"keys,omitempty"`
+	Touched string   `json:"touched,omitempty"`
+}
+
+// journalTail bounds how much of the journal a lookup reads. A retry follows
+// its first attempt at once, with at most a batch of parallel tool calls in
+// between, so only the newest entries can ever be the one asked for; reading
+// the tail keeps the cost flat however long the session runs.
+const journalTail = 8 << 10
+
+// usableCallID reports whether id can name one tool call. A blank id is a
+// transport that doesn't send one. An id still holding "${" is a hook input
+// template nobody substituted, which would be the same string on every call
+// and make each one look like a retry of the last.
+func usableCallID(id string) bool {
+	return id != "" && !strings.Contains(id, "${")
+}
+
+// Rewind makes a second attempt at one tool call see the store as its first
+// attempt did. An mcp_tool hook is retried when its server restarts or its
+// connection drops, and the first attempt may have recorded everything and
+// lost only the reply: without this the retry reads its own first attempt as
+// an earlier firing, drops every reminder as already shown, marks every
+// inspection "asked 1× already", and finds the file in hand already touched.
+//
+// It reports whether callID was seen before. When it was, the counts and the
+// touched path that attempt journaled are taken back out of this store's
+// in-memory view, and the caller skips Record so the call is counted once.
+// A blank or unsubstituted id is never a retry.
+func (s *Store) Rewind(callID string) bool {
+	if s.path == "" || !usableCallID(callID) {
+		return false
+	}
+	c, ok := findCall(s.path+".calls", callID)
+	if !ok {
+		return false
+	}
+	for _, k := range c.Keys {
+		if s.seen[k] > 1 {
+			s.seen[k]--
+		} else {
+			delete(s.seen, k)
+		}
+	}
+	if c.Touched != "" {
+		delete(s.touched, c.Touched)
+	}
+	return true
+}
+
+// HasTouched reports whether path is already in this session's written set.
+func (s *Store) HasTouched(path string) bool { return s.touched[path] }
+
+// Journal notes what the attempt in hand is about to Record and Touch, under
+// its tool call's id, so Rewind can undo exactly that for a retry. Call it
+// before either one. A process that dies in between then leaves a journal
+// entry for work that never landed, and the retry under-counts by one or
+// shows a reminder once more than it had to; the other order would leave
+// work with no entry, which is the lost note this exists to prevent.
+//
+// Nothing is written when there is nothing to undo, which is most calls: a
+// retry of an attempt that changed nothing reads the same store and gives
+// the same answer unaided.
+func (s *Store) Journal(callID string, keys []string, touched string) {
+	if s.path == "" || !usableCallID(callID) || (len(keys) == 0 && touched == "") {
+		return
+	}
+	line, err := json.Marshal(call{ID: callID, Keys: keys, Touched: touched})
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(s.path+".calls", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_ = secfile.Narrow(s.path+".calls", 0o600) // O_CREATE only applies the mode on create; narrow an already-existing file too
+	defer f.Close()
+	_, _ = f.Write(append(line, '\n'))
+}
+
+// findCall returns the newest journal entry for id within the journal's tail.
+func findCall(path, id string) (call, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return call{}, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return call{}, false
+	}
+	off := max(info.Size()-journalTail, 0)
+	buf := make([]byte, info.Size()-off)
+	if n, _ := f.ReadAt(buf, off); n < len(buf) {
+		buf = buf[:n]
+	}
+	// Nearly every lookup is a first attempt, whose id is nowhere in the
+	// file: one scan of the bytes settles that without splitting them.
+	if !bytes.Contains(buf, []byte(id)) {
+		return call{}, false
+	}
+	lines := strings.Split(string(buf), "\n")
+	if off > 0 {
+		lines = lines[1:] // the window opened mid-line
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.Contains(lines[i], id) {
+			continue
+		}
+		var c call
+		if json.Unmarshal([]byte(lines[i]), &c) == nil && c.ID == id {
+			return c, true
+		}
+	}
+	return call{}, false
+}
+
 func prune(dir string, age time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -258,5 +386,6 @@ func prune(dir string, age time.Duration) {
 		_ = os.Remove(filepath.Join(dir, e.Name()))
 		_ = os.Remove(filepath.Join(dir, e.Name()) + ".paths")
 		_ = os.Remove(filepath.Join(dir, e.Name()) + ".lock")
+		_ = os.Remove(filepath.Join(dir, e.Name()) + ".calls")
 	}
 }

@@ -18,6 +18,12 @@ import (
 type payload struct {
 	SessionID string `json:"session_id"`
 	ToolName  string `json:"tool_name"`
+	// ToolUseID names one tool call, so a retried attempt carries the same
+	// one. Only serve sets it: Claude Code retries mcp_tool hooks and never
+	// command hooks, and a session wired both ways runs both transports for
+	// one tool call under one id, which read from stdin here would make the
+	// second transport look like a retry of the first.
+	ToolUseID string `json:"-"`
 	Cwd       string `json:"cwd"`
 	ToolInput struct {
 		FilePath  string `json:"file_path"`
@@ -136,6 +142,10 @@ func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, err
 	}
 
 	store := session.Open(p.SessionID)
+	// A second attempt at the same tool call (Claude Code retries an mcp_tool
+	// hook whose server restarted or dropped) has to see the store as the
+	// first attempt did, or it answers about its own earlier self.
+	retry := store.Rewind(p.ToolUseID)
 	ev := ask.Edit{
 		Path: path, New: content, Old: p.ToolInput.OldString,
 		Touched: store.Touched(), Exists: exists, IsRead: isRead,
@@ -215,13 +225,25 @@ func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, err
 	// `untouched:` gate about itself. Never for a Read — reading a file is
 	// not writing it, and marking it touched would corrupt untouched:'s
 	// semantics for every other ask watching that path.
+	//
+	// The journal entry goes first: see session.Journal for why a crash
+	// between the two has to land on that side.
+	if !retry {
+		touching := ""
+		if !isRead && !store.HasTouched(path) {
+			touching = path
+		}
+		store.Journal(p.ToolUseID, ids, touching)
+	}
 	if !isRead {
 		store.Touch(path)
 	}
 	if len(hits) == 0 {
 		return nil, nil
 	}
-	store.Record(ids...)
+	if !retry {
+		store.Record(ids...)
+	}
 
 	base, _ := os.Getwd()
 	var b strings.Builder
