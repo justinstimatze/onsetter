@@ -3,6 +3,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -183,5 +184,146 @@ func TestConcurrentStoresDoNotLoseIncrements(t *testing.T) {
 	want := writers * perWriter
 	if got := Open("sess-race").Count(k); got != want {
 		t.Errorf("Count = %d after %d concurrent Records across %d stores, want %d — some increments were lost to the race", got, want, writers, want)
+	}
+}
+
+// A retry opens a fresh Store (the server restarted), so everything Rewind
+// knows has to come back off disk.
+func TestRewindTakesBackExactlyWhatTheFirstAttemptJournaled(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	earlier := Open("s")
+	earlier.Record("reminder-b", "inspect:aaaa")
+	earlier.Touch("/repo/old.md")
+
+	first := Open("s")
+	if first.Rewind("toolu_1") {
+		t.Fatal("a call id never journaled was reported as a retry")
+	}
+	first.Journal("toolu_1", []string{"reminder-a", "inspect:aaaa"}, "/repo/new.md")
+	first.Touch("/repo/new.md")
+	first.Record("reminder-a", "inspect:aaaa")
+
+	retry := Open("s")
+	if !retry.Rewind("toolu_1") {
+		t.Fatal("the second attempt at toolu_1 was not recognized")
+	}
+	if retry.Fired("reminder-a") {
+		t.Error("reminder-a still reads as fired, so the retry would drop it")
+	}
+	if got := retry.Count("inspect:aaaa"); got != 1 {
+		t.Errorf("inspect:aaaa count = %d, want 1 (the earlier call's, not this call's own)", got)
+	}
+	if !retry.Fired("reminder-b") {
+		t.Error("reminder-b was fired by an earlier call and must stay fired")
+	}
+	if retry.HasTouched("/repo/new.md") {
+		t.Error("/repo/new.md still reads as touched, so an untouched: gate about it would see this call's own write")
+	}
+	if !retry.HasTouched("/repo/old.md") {
+		t.Error("/repo/old.md was touched by an earlier call and must stay touched")
+	}
+
+	// Rewind is a view: what is on disk still says the call happened once.
+	after := Open("s")
+	if got := after.Count("inspect:aaaa"); got != 2 {
+		t.Errorf("on-disk inspect:aaaa count = %d, want 2", got)
+	}
+	if !after.Fired("reminder-a") || !after.HasTouched("/repo/new.md") {
+		t.Error("Rewind changed what is on disk")
+	}
+}
+
+func TestJournalIgnoresIDsThatCannotNameACall(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	for _, id := range []string{"", "${tool_use_id}"} {
+		s := Open("s")
+		s.Journal(id, []string{"k"}, "/repo/a.md")
+		s.Record("k")
+		if Open("s").Rewind(id) {
+			t.Errorf("id %q was journaled and found again; every call sharing it would look like a retry", id)
+		}
+	}
+	base, _ := os.UserCacheDir()
+	if _, err := os.Stat(filepath.Join(base, "onsetter", "sessions", "s.calls")); err == nil {
+		t.Error("a journal file was written for ids that cannot name a call")
+	}
+}
+
+// Most calls change nothing, and a journal line for each would be a write on
+// every Read for no retry it could ever help.
+func TestJournalWritesNothingWhenThereIsNothingToUndo(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	s := Open("s")
+	s.Record("warm") // make the session exist
+	s.Journal("toolu_1", nil, "")
+	base, _ := os.UserCacheDir()
+	if _, err := os.Stat(filepath.Join(base, "onsetter", "sessions", "s.calls")); err == nil {
+		t.Error("a journal line was written for a call with nothing to undo")
+	}
+}
+
+// Lookup reads a bounded tail, so the entry a retry needs has to be found
+// behind a long session's worth of older ones, and an entry that has aged
+// out of the tail degrades to "not a retry" rather than to an error.
+func TestRewindReadsOnlyTheJournalTail(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	s := Open("s")
+	s.Record("warm")
+	s.Journal("toolu_ancient", []string{"k"}, "")
+	for i := range 2000 {
+		s.Journal("toolu_filler_"+strconv.Itoa(i), []string{"some-ask-id:0123abcd"}, "/repo/some/path/file.go")
+	}
+	s.Journal("toolu_recent", []string{"k"}, "")
+
+	base, _ := os.UserCacheDir()
+	info, err := os.Stat(filepath.Join(base, "onsetter", "sessions", "s.calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() <= journalTail {
+		t.Fatalf("journal is %d bytes, not past the %d-byte tail; this test is checking nothing", info.Size(), journalTail)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("journal mode = %o, want 600", info.Mode().Perm())
+	}
+	if !Open("s").Rewind("toolu_recent") {
+		t.Error("the newest entry was not found")
+	}
+	if !Open("s").Rewind("toolu_filler_1999") {
+		t.Error("an entry inside the tail was not found")
+	}
+	if Open("s").Rewind("toolu_ancient") {
+		t.Error("an entry far outside the tail was found; the read is not bounded")
+	}
+}
+
+// What the journal adds to a call that carries an id: one lookup on every
+// call, and one append on a call that fires or touches something new. The
+// lookup is measured at its worst, a miss against a journal already past
+// the tail, which is what every first attempt in a long session pays.
+func BenchmarkRewindMissAgainstAFullTail(b *testing.B) {
+	b.Setenv("XDG_CACHE_HOME", b.TempDir())
+	s := Open("s")
+	s.Record("warm")
+	for i := range 2000 {
+		s.Journal("toolu_filler_"+strconv.Itoa(i), []string{"some-ask-id:0123abcd"}, "/repo/some/path/file.go")
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		if s.Rewind("toolu_01X13Hdf8YdrXtZ5zuZmBHfL") {
+			b.Fatal("a miss was reported as a retry")
+		}
+	}
+}
+
+func BenchmarkJournalAppend(b *testing.B) {
+	b.Setenv("XDG_CACHE_HOME", b.TempDir())
+	s := Open("s")
+	s.Record("warm")
+	keys := []string{"some-ask-id:0123abcd"}
+	b.ResetTimer()
+	for b.Loop() {
+		s.Journal("toolu_01X13Hdf8YdrXtZ5zuZmBHfL", keys, "/repo/some/path/file.go")
 	}
 }

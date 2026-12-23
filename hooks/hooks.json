@@ -24,6 +24,7 @@
             "input": {
               "session_id": "${session_id}",
               "tool_name": "${tool_name}",
+              "tool_use_id": "${tool_use_id}",
               "cwd": "${cwd}",
               "file_path": "${tool_input.file_path}",
               "content": "${tool_input.content}",
