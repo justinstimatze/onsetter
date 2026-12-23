@@ -129,6 +129,13 @@ a live connection it can't see, since it's a one-shot process itself. If an
 ask stops firing right after install or an update, reconnect the server from
 `/mcp`, or just start a new session once the fetch has had time to finish.
 
+While the server is down, the call the hook guards still goes ahead, with no
+ask injected: the hook sets `"onFailure": "continue"`, which Claude Code
+2.1.353 and later need in order not to refuse the call in some lost-connection
+cases. `ONSETTER_LIVE_CLAUDE=1 go test ./cmd/onsetter -run
+TestLivePluginDeadServerDoesNotBlock` checks this against a real `claude -p`
+and a server that never starts or dies when called.
+
 **As a Go binary**, if you'd rather build it yourself (this path still gates
 `on: read` behind `--read`, since a manually-wired hook is still one process
 per call):
