@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -323,5 +324,35 @@ func liveSubagentArm(t *testing.T, claude, bin string, sendAgent, parentNote boo
 	}
 	if got["two.txt"] != parentNote {
 		t.Errorf("the main session was shown the reminder = %v, want %v", got["two.txt"], parentNote)
+	}
+}
+
+// A server that dies with a batch of subagents' first calls in flight gets
+// all of them back as retries. Each agent's first call journals every
+// reminder it was shown, so the oldest entry can sit well behind the newest.
+func TestServeRetryOfABurstOfSubagentsLosesNoReminder(t *testing.T) {
+	const agents, reminders = 20, 30
+	target := retryRepo(t)
+	var asks strings.Builder
+	for i := range reminders {
+		fmt.Fprintf(&asks, "```ask\nin: a.md\n\nReminder %02d.\n```\n\n", i)
+	}
+	write(t, filepath.Join(filepath.Dir(target), "CLAUDE.md"), asks.String())
+
+	round := func() (got []string) {
+		c := restartableServer(t).Client()
+		for i := range agents {
+			got = append(got, agentEdit(t, c, fmt.Sprintf("agent%d", i), target, fmt.Sprintf("toolu_%024d", i)))
+		}
+		return got
+	}
+	first, retried := round(), round()
+	for i := range first {
+		if !strings.Contains(first[i], "Reminder 29.") {
+			t.Fatalf("agent %d's first attempt should carry every reminder:\n%s", i, first[i])
+		}
+		if retried[i] != first[i] {
+			t.Errorf("agent %d's retry answered differently from its lost first attempt:\n%s", i, retried[i])
+		}
 	}
 }

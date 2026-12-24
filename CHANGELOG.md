@@ -46,6 +46,13 @@
   real `onsetter serve`, 689 of 1,800 calls repeated a reminder their agent
   had already been shown before this, and none did after.
 
+- **A burst of retried subagent calls keeps its reminders.** Every subagent's
+  first call now journals the reminders it was shown, and a retry looked for
+  its entry in the last 8 KiB only. With 20 subagents and 30 reminders, 10 of
+  the 20 retries came back without them; it now looks through 32 KiB, and all
+  20 match. `BenchmarkRewindMissAgainstAFullTail`, the worst case, went from
+  about 6 to 14 µs.
+
 - **A reminder is shown again after a compaction.** An ask with no content
   gate fires once per session on the reasoning that its sentence is already
   in context, and a compaction is when that stops being true: the store went

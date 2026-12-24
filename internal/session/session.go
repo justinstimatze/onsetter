@@ -348,8 +348,10 @@ type call struct {
 // journalTail bounds how much of the journal a lookup reads. A retry follows
 // its first attempt at once, with at most a batch of parallel tool calls in
 // between, so only the newest entries can ever be the one asked for; reading
-// the tail keeps the cost flat however long the session runs.
-const journalTail = 8 << 10
+// the tail keeps the cost flat however long the session runs. The batch can
+// be every subagent's first call, each entry naming every reminder that agent
+// was shown at some 25 bytes apiece: 20 agents with 30 reminders is 15 KiB.
+const journalTail = 32 << 10
 
 // usableCallID reports whether id can name one tool call. A blank id is a
 // transport that doesn't send one. An id still holding "${" is a hook input
