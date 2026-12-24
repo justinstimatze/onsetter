@@ -327,3 +327,42 @@ func BenchmarkJournalAppend(b *testing.B) {
 		s.Journal("toolu_01X13Hdf8YdrXtZ5zuZmBHfL", keys, "/repo/some/path/file.go")
 	}
 }
+
+// A compaction takes a reminder's sentence out of context, so the reminder
+// has to be showable again. A matched ask's count and the written paths are
+// facts about the session, and a compaction doesn't change those.
+func TestRearmForgetsRemindersAndNothingElse(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := Key("reminder", "", "")
+	matched := Key("matched", "TODO", "a TODO here")
+
+	s := Open("rearm")
+	s.Record(reminder, matched)
+	s.Record(matched)
+	s.Touch("/repo/a.md")
+
+	Open("rearm").Rearm()
+
+	after := Open("rearm")
+	if after.Fired(reminder) {
+		t.Error("the reminder still reads as shown, so it stays quiet for the rest of the session")
+	}
+	if got := after.Count(matched); got != 2 {
+		t.Errorf("matched ask's count = %d, want 2", got)
+	}
+	if !after.HasTouched("/repo/a.md") {
+		t.Error("the written path was forgotten")
+	}
+}
+
+// A compaction in a session where nothing has fired has nothing to forget,
+// and must not leave a file behind saying otherwise.
+func TestRearmWithNothingRecordedWritesNothing(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	Open("quiet").Rearm()
+	Open("").Rearm() // a session with no usable id never persists
+	if _, err := os.Stat(filepath.Join(cache, "onsetter", "sessions", "quiet")); !os.IsNotExist(err) {
+		t.Errorf("Rearm created a session file: %v", err)
+	}
+}

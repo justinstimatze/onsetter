@@ -2,7 +2,8 @@
 // live in an ordinary CLAUDE.md and arrive at the tool call where the mistake
 // would happen, instead of being loaded once and hopefully attended to.
 //
-// One hook is registered, ever: PreToolUse on Write|Edit. Adding an ask is
+// The wiring is written once and never per ask: PreToolUse, where asks fire,
+// and PostCompact, which lets a reminder be shown again. Adding an ask is
 // writing prose in the file you were already writing prose in — nothing to
 // install, nothing to wire, no second source of truth.
 package main
@@ -56,6 +57,7 @@ const usage = `onsetter — asks that arrive at the edit, not at session start.
 
   onsetter hook              PreToolUse dispatcher; reads the pending call on
                              stdin. This is the only thing settings.json runs.
+                             On PostCompact it re-arms reminders instead.
   onsetter serve             The same dispatcher as a persistent stdio MCP
                              server, one tool ("hook"). What the plugin wires
                              instead of "hook" — keeps every governing

@@ -194,7 +194,8 @@ func TestServeRetryOfAReadAndOfASilentCall(t *testing.T) {
 // lacks, or a tool_use_id the template stops sending, turns the retry
 // handling off without failing anything else.
 func TestPluginMCPToolHookSendsTheToolUseID(t *testing.T) {
-	hooks := mcpToolHooks(t, readPluginHooks(t))
+	events, _ := readPluginHooks(t)["hooks"].(map[string]any)
+	hooks := mcpToolHooks(t, map[string]any{"hooks": map[string]any{"PreToolUse": events["PreToolUse"]}})
 	if len(hooks) == 0 {
 		t.Fatalf("%s has no mcp_tool hook; this test is checking nothing", pluginHooksPath)
 	}

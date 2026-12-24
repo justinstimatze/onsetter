@@ -14,9 +14,11 @@ import (
 	"github.com/justinstimatze/onsetter/internal/session"
 )
 
-// payload is the PreToolUse call as Claude Code presents it on stdin.
+// payload is the hook call as Claude Code presents it on stdin: a PreToolUse,
+// or the PostCompact that dispatch answers by re-arming reminders.
 type payload struct {
 	SessionID string `json:"session_id"`
+	Event     string `json:"hook_event_name"`
 	ToolName  string `json:"tool_name"`
 	// ToolUseID names one tool call, so a retried attempt carries the same
 	// one. Only serve sets it: Claude Code retries mcp_tool hooks and never
@@ -104,6 +106,12 @@ func cmdHook() error {
 // own Warm-backed lookup, so this function never needs to know caching
 // exists on either side of it.
 func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, error) {
+	if p.Event == "PostCompact" {
+		// No output: PostCompact accepts no additionalContext, and the next
+		// edit a reminder governs is where it belongs anyway.
+		session.Open(p.SessionID).Rearm()
+		return nil, nil
+	}
 	if p.ToolName == "Bash" {
 		recordBashTouches(p)
 		return nil, nil

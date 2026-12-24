@@ -589,7 +589,9 @@ itself, and a question is the ask plus the text it quoted back.
 
 A block with no content gate quotes nothing — it's a reminder, and it fires
 once per session however many files it governs, then stays quiet: a second
-firing would be the literal same sentence, with nothing new in it. `has:`
+firing would be the literal same sentence, with nothing new in it. A
+compaction re-arms it, since that can take the first showing out of the
+model's context. `has:`
 gates on the file as it stands but never contributes a quote either, so a
 `has:`-only block is a reminder too. So is a firing reached through
 `cues:` — a cued hit never checks its own gate, so it never has anything to
@@ -619,7 +621,8 @@ thing in this loop suited to make it: the model reading the marker, not a
 session file that can't tell those two cases apart.
 
 One invariant this changes: a reminder still has a ceiling of exactly one
-firing per session, since it has only ever had one possible key. A matched
+firing per session, plus one per compaction, since it has only ever had one
+possible key. A matched
 ask no longer does — "an ask can fire at most once per distinct string its
 regex can match" was true when the key was the string alone; now the key
 includes the edit, so the same string recurring in twenty different edits

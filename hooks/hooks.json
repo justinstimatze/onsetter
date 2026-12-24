@@ -35,6 +35,23 @@
           }
         ]
       }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:onsetter:onsetter",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "session_id": "${session_id}",
+              "hook_event_name": "PostCompact"
+            }
+          }
+        ]
+      }
     ]
   }
 }

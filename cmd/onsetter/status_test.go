@@ -492,3 +492,27 @@ func TestStatusExitsZeroWhenEverythingIsFine(t *testing.T) {
 		t.Fatalf("want exit 0 when wired, parsing clean, requires: satisfied, and no evokes: phrases:\n%v\n%s", err, out)
 	}
 }
+
+// An install from before PostCompact was wired still fires every ask, so this
+// is advice and not a problem — but nothing else would ever say it.
+func TestStatusSaysWhenPostCompactIsNotWired(t *testing.T) {
+	bin := buildBinary(t)
+	repo := t.TempDir()
+	mkdir(t, filepath.Join(repo, ".git"))
+	settings := filepath.Join(t.TempDir(), "settings.local.json")
+	write(t, settings, `{"hooks":{"PreToolUse":[{"matcher":"Write|Edit|Bash","hooks":[{"type":"command","command":"/x/onsetter hook"}]}]}}`)
+
+	out, err := runStatus(t, bin, repo, settings, t.TempDir(), "status", ".")
+	if err != nil {
+		t.Fatalf("an older install was reported as a problem: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "PostCompact not wired") {
+		t.Errorf("status said nothing about the missing entry:\n%s", out)
+	}
+	if out, err := runStatus(t, bin, repo, settings, t.TempDir(), "install", settings); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	if out, _ := runStatus(t, bin, repo, settings, t.TempDir(), "status", "."); strings.Contains(out, "PostCompact not wired") {
+		t.Errorf("a fresh install still reads as missing it:\n%s", out)
+	}
+}

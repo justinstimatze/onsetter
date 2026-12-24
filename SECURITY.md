@@ -66,7 +66,9 @@ this file's counterpart touched." Under the plugin's `mcp_tool` hook there is
 a third, a `.calls` journal: one line per tool call that fired an ask or
 touched a new path, holding the call's `tool_use_id`, the same hashes and
 that one path, so a call Claude Code retries is answered as its first attempt
-was. `onsetter install` writes
+was. A `PostCompact` hook drops the reminder entries from the first file; it
+receives the compaction summary on stdin under the manual install, and
+neither uses nor stores it. `onsetter install` writes
 `~/.claude/settings.local.json` and
 leaves a timestamped backup beside it. `onsetter warm` writes
 `~/.cache/onsetter/embeddings.json`: the literal text of every `evokes:`

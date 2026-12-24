@@ -2,6 +2,23 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **A reminder is shown again after a compaction.** An ask with no content
+  gate fires once per session on the reasoning that its sentence is already
+  in context, and a compaction is when that stops being true: the store went
+  on suppressing it for the rest of the session. `hooks/hooks.json` and
+  `onsetter install` now also wire `PostCompact`, which drops the reminder
+  keys from the session store so each one may fire once more. Counts on
+  matched asks and the `untouched:` path set are kept. The hook emits
+  nothing, since `PostCompact` accepts no `additionalContext`. The store is
+  per session id and doesn't tell a subagent from the main conversation, so
+  if a subagent's compaction fires the hook (not checked), it re-arms both,
+  at the cost of one repeated sentence. Checked against Claude Code
+  2.1.358 with `ONSETTER_LIVE_CLAUDE=1 go test ./cmd/onsetter -run
+  TestLivePluginReminderAfterCompaction`: over a Write, a `/compact` and a
+  second Write, the reminder was sent twice with the hook wired and once
+  without it. Automatic compaction was not run live. An existing manual
+  install needs `onsetter install` re-run, and `onsetter status` says so.
+
 - **A retried `mcp_tool` hook call now gets the answer its first attempt
   would have.** Claude Code 2.1.354's changelog says `mcp_tool` hooks are
   retried, "so they may run twice", when their server restarts or its

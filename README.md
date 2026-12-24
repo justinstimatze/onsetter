@@ -145,7 +145,8 @@ go install github.com/justinstimatze/onsetter/cmd/onsetter@latest
 onsetter install
 ```
 
-`onsetter install` writes the one settings entry into
+`onsetter install` writes its settings entries (`PreToolUse`, where asks
+fire, and `PostCompact`, which re-arms reminders) into
 `~/.claude/settings.local.json`. Re-running converges instead of stacking, and
 it leaves every other project's hooks alone. From a clone, `make wire` does
 both and stamps the version from the git tag. It also writes
@@ -778,7 +779,10 @@ live in this format and want opposite treatment, and neither has to declare
 which it is. A block with no content gate is a reminder — you need to know
 the standard exists, and once you do, saying the identical sentence again is
 noise. It quotes nothing, so it fires once per session across every file it
-governs, then stays quiet. A block with a content gate is an inspection —
+governs, then stays quiet. A compaction is the exception: it can take that
+sentence out of the model's context, so a `PostCompact` hook re-arms every
+reminder and each may be shown once more. A block with a content gate is an
+inspection —
 *is this narrator overreach* is a different question about `you nod` in one
 file than the same three words in another — and it fires on every
 occurrence, forever, marked once it's recurred:

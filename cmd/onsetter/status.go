@@ -75,7 +75,7 @@ func cmdStatus(args []string) error {
 	return nil
 }
 
-// wiredEntry is one hooks.PreToolUse[] entry install.go wrote, or would
+// wiredEntry is one hooks.<event>[] entry install.go wrote, or would
 // have dropped and replaced on the next run.
 type wiredEntry struct{ Matcher, Command string }
 
@@ -103,7 +103,7 @@ func statusWiring() (ok, readWired bool) {
 		fmt.Printf("  %s — not valid JSON\n", shortOne(settings))
 		return false, false
 	}
-	entries := findOnsetterEntries(root)
+	entries := findOnsetterEntries(root, "PreToolUse")
 	if len(entries) == 0 {
 		fmt.Printf("  %s — no onsetter entry in PreToolUse\n", shortOne(settings))
 		fmt.Println("  → run `onsetter install`")
@@ -116,18 +116,24 @@ func statusWiring() (ok, readWired bool) {
 			readWired = true
 		}
 	}
+	// Advice, not a problem: every ask still fires without it. An install from
+	// before this entry existed is the case it is for.
+	if len(findOnsetterEntries(root, "PostCompact")) == 0 {
+		fmt.Println("  PostCompact not wired — a reminder already shown stays quiet after a compaction")
+		fmt.Println("  → re-run `onsetter install`")
+	}
 	return true, readWired
 }
 
-// findOnsetterEntries walks the same hooks.PreToolUse[].hooks[] shape
+// findOnsetterEntries walks the same hooks.<event>[].hooks[] shape
 // install.go writes, returning every entry install.go itself would drop
 // and replace on the next run. The two must agree on what counts as
 // "already wired" — one loose end here and status could report wired when
 // install would silently duplicate an entry, or the reverse.
-func findOnsetterEntries(root map[string]any) []wiredEntry {
+func findOnsetterEntries(root map[string]any, event string) []wiredEntry {
 	var found []wiredEntry
 	hooks, _ := root["hooks"].(map[string]any)
-	pre, _ := hooks["PreToolUse"].([]any)
+	pre, _ := hooks[event].([]any)
 	for _, e := range pre {
 		entry, ok := e.(map[string]any)
 		if !ok {

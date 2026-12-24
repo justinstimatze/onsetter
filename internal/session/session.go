@@ -12,7 +12,8 @@
 // decided by Key: the ask, plus the text it quoted back and the edit that
 // produced it. A reminder (nothing quoted) still suppresses after the
 // first sighting, because a second firing of a bare reminder is the
-// literal same sentence, not a new occurrence with anything new to say.
+// literal same sentence, not a new occurrence with anything new to say —
+// until a compaction takes the first one out of context; see Rearm.
 package session
 
 import (
@@ -177,18 +178,12 @@ func (s *Store) Record(ids ...string) {
 		return
 	}
 
-	lock, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := s.lock()
 	if err != nil {
 		s.recordUnlocked(ids)
 		return
 	}
-	_ = secfile.Narrow(s.path+".lock", 0o600) // O_CREATE only applies the mode on create; narrow an already-existing lock file too
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil { //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
-		s.recordUnlocked(ids)
-		return
-	}
-	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }() //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+	defer unlock()
 
 	current, err := readSeen(s.path)
 	if err != nil {
@@ -203,12 +198,66 @@ func (s *Store) Record(ids ...string) {
 		current[id]++
 	}
 	s.seen = current
+	s.writeSeen()
+}
 
-	lines := make([]string, 0, len(current))
-	for k, n := range current {
+// lock takes this session's exclusive file lock and returns its release.
+func (s *Store) lock() (unlock func(), err error) {
+	f, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_ = secfile.Narrow(s.path+".lock", 0o600)                     // O_CREATE only applies the mode on create; narrow an already-existing lock file too
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil { //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN) //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+		_ = f.Close()
+	}, nil
+}
+
+// writeSeen persists the in-memory counts, one key:count per line.
+func (s *Store) writeSeen() {
+	lines := make([]string, 0, len(s.seen))
+	for k, n := range s.seen {
 		lines = append(lines, k+":"+strconv.Itoa(n))
 	}
 	_ = secfile.WriteFile(s.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+// Rearm forgets every reminder shown so far, so each one can be shown once
+// more. It is for a compaction: a reminder is suppressed because its sentence
+// is already in the model's context, and a compaction is the moment that
+// stops being true.
+//
+// Only reminders are dropped, the keys Key left bare. A matched ask was never
+// suppressed, and its count is a fact about the session that a compaction
+// doesn't change. The touched set stays for the same reason.
+//
+// A hook process that read the store before this and records after it writes
+// its older view of the reminders back. That takes a tool call in flight
+// across the compaction, and costs what every compaction cost before this
+// existed: those reminders stay quiet.
+func (s *Store) Rearm() {
+	if s.path == "" {
+		return
+	}
+	if unlock, err := s.lock(); err == nil {
+		defer unlock()
+	}
+	current, err := readSeen(s.path)
+	if err != nil {
+		return // nothing recorded, so nothing to forget
+	}
+	for k := range current {
+		if !strings.Contains(k, ":") {
+			delete(current, k)
+		}
+	}
+	s.seen = current
+	s.writeSeen()
 }
 
 // recordUnlocked is the pre-lock fallback: best effort against a machine
@@ -217,11 +266,7 @@ func (s *Store) recordUnlocked(ids []string) {
 	for _, id := range ids {
 		s.seen[id]++
 	}
-	lines := make([]string, 0, len(s.seen))
-	for k, n := range s.seen {
-		lines = append(lines, k+":"+strconv.Itoa(n))
-	}
-	_ = secfile.WriteFile(s.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	s.writeSeen()
 }
 
 // Touched returns every path written this session, in no particular order.
