@@ -567,8 +567,8 @@ directory, not to `.claude/`, so `in: internal/**/*.go` in
 `<root>/.claude/CLAUDE.md` means what it looks like it means.
 
 `AGENTS.md` and `<dir>/.claude/AGENTS.md` are read the same way, whether or not
-there is a `CLAUDE.md` too. One that a `CLAUDE.md` beside it symlinks to is
-read once.
+there is a `CLAUDE.md` too. One that is a symlink to, or an identical copy
+of, the `CLAUDE.md` for the same directory is read once.
 
 ### Replay before you wire
 

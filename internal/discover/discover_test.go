@@ -245,3 +245,51 @@ func TestRootsListsDotClaudeOnceForAFileInsideIt(t *testing.T) {
 		t.Errorf("Roots = %v, want %s once", got, claude)
 	}
 }
+
+// A repo that can't rely on symlinks commits the same text under both names.
+// That is still one set of asks — and once the copies differ, it is two files.
+func TestAgentsMdCopyOfClaudeMdIsReadOnce(t *testing.T) {
+	dir := t.TempDir()
+	const text = "```ask\nname: one\nwhen: x\n\nAsk.\n```\n"
+	write(t, filepath.Join(dir, ".git", "HEAD"), "")
+	write(t, filepath.Join(dir, "CLAUDE.md"), text)
+	write(t, filepath.Join(dir, "AGENTS.md"), text)
+
+	if got := Roots(filepath.Join(dir, "a.md")); len(got) != 1 || got[0] != filepath.Join(dir, "CLAUDE.md") {
+		t.Errorf("Roots = %v, want only CLAUDE.md", got)
+	}
+	if got, err := Sources(dir); err != nil || len(got) != 1 {
+		t.Errorf("Sources = %v, %v, want one file", got, err)
+	}
+
+	write(t, filepath.Join(dir, "AGENTS.md"), strings.Replace(text, "one", "two", 1)) // same size, other text
+	if got := Roots(filepath.Join(dir, "a.md")); len(got) != 2 {
+		t.Errorf("Roots = %v, want both files once they differ", got)
+	}
+}
+
+// Editing inside .claude/ meets that directory's AGENTS.md before the
+// CLAUDE.md above it that is the same file. The CLAUDE.md name still wins, so
+// the ask keeps one identity wherever the edit is.
+func TestAgentsMdInDotClaudeSharedWithTheProjectsClaudeMd(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".git", "HEAD"), "")
+	write(t, filepath.Join(dir, ".claude", "AGENTS.md"), "```ask\nwhen: x\n\nAsk.\n```\n")
+	claude := filepath.Join(dir, "CLAUDE.md")
+	if err := os.Symlink(filepath.Join(".claude", "AGENTS.md"), claude); err != nil {
+		t.Fatal(err)
+	}
+	for _, edited := range []string{"a.md", ".claude/notes.md"} {
+		if got := Roots(filepath.Join(dir, edited)); len(got) != 1 || got[0] != claude {
+			t.Errorf("Roots(%s) = %v, want only %s", edited, got, claude)
+		}
+	}
+}
+
+func TestSourcesTakesAnUncleanedAgentsMdPath(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "AGENTS.md"), "```ask\nwhen: x\n\nAsk.\n```\n")
+	if got, err := Sources(dir + "//AGENTS.md"); err != nil || len(got) != 1 {
+		t.Errorf("Sources = %v, %v, want the file it was pointed at", got, err)
+	}
+}

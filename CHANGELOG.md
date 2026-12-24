@@ -14,10 +14,14 @@
   `CLAUDE.md`; an ask written there looked wired and never fired, and
   `onsetter lint` reported 0 asks in 0 files. onsetter reads both whether or
   not a `CLAUDE.md` exists. An `AGENTS.md` that is the same file as a
-  `CLAUDE.md` beside it (the usual symlink) is read once, under the
-  `CLAUDE.md` name. `BenchmarkServeOverOneConnection`, five runs each way on
-  an i7-11700K, shows no difference outside its own spread: 197–247 µs with
-  the two extra stats per directory, 196–244 µs without.
+  `CLAUDE.md` for the same directory (the usual symlink), or a byte-for-byte
+  copy of it, is read once, under the `CLAUDE.md` name. Copies that differ are
+  two files, and an ask in both fires twice. `BenchmarkServeOverOneConnection`,
+  five runs each way on an i7-11700K, shows no difference outside its own
+  spread: 197–247 µs with the two extra stats per directory, 196–244 µs
+  without. That repo is two directories deep. The same call on a file 30
+  directories down had a median of 589 µs with them and 470 µs without, five
+  runs each.
 
 - **`.claude/CLAUDE.md` is listed once for a file inside `.claude/`.** The
   walk up reached it twice, and `onsetter list` printed each of its asks

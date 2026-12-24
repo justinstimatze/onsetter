@@ -3,6 +3,7 @@
 package discover
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,27 +25,58 @@ import (
 // shouldn't turn on a CLAUDE.md being added three directories up.
 var Names = []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md"}
 
-// inDir returns which of Names exist in dir. An AGENTS.md that is the same
-// file as one already found is left out: a CLAUDE.md symlinked to AGENTS.md is
-// a common way to share one file between tools, and reading it under both
-// names would ask every question twice.
+// inDir returns which of Names exist in dir, leaving out an AGENTS.md that
+// repeats one already found (see repeats).
 func inDir(dir string) []string {
 	var found []string
-	var infos []os.FileInfo
 	for _, n := range Names {
 		p := filepath.Join(dir, n)
-		st, err := os.Stat(p)
-		if err != nil || st.IsDir() {
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
 			continue
 		}
-		if filepath.Base(n) == "AGENTS.md" &&
-			slices.ContainsFunc(infos, func(o os.FileInfo) bool { return os.SameFile(o, st) }) {
-			continue
+		if !slices.ContainsFunc(found, func(q string) bool { return repeats(p, q) }) {
+			found = append(found, p)
 		}
-		found = append(found, p)
-		infos = append(infos, st)
 	}
 	return found
+}
+
+// repeats reports whether p and q, one of them an AGENTS.md, carry the same
+// text over the same directory: a symlink either way, or a copy some repos
+// commit because a symlink doesn't survive a Windows checkout. Reading both
+// would ask every question twice. Two files that differ at all are two files.
+func repeats(p, q string) bool {
+	if filepath.Base(p) != "AGENTS.md" && filepath.Base(q) != "AGENTS.md" {
+		return false
+	}
+	if projectOf(p) != projectOf(q) {
+		return false
+	}
+	ps, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	qs, err := os.Stat(q)
+	if err != nil {
+		return false
+	}
+	if os.SameFile(ps, qs) {
+		return true
+	}
+	if ps.Size() != qs.Size() {
+		return false // the usual answer, and it costs no read
+	}
+	pb, perr := os.ReadFile(p)
+	qb, qerr := os.ReadFile(q)
+	return perr == nil && qerr == nil && bytes.Equal(pb, qb)
+}
+
+// projectOf returns the directory src's globs are relative to.
+func projectOf(src string) string {
+	if d := scopeOf(src); d != "" {
+		return d
+	}
+	return filepath.Dir(src)
 }
 
 // Roots returns the instruction files governing path, outermost first. It walks
@@ -65,10 +97,15 @@ func Roots(path string) []string {
 	var found []string
 	for {
 		for _, p := range inDir(dir) {
-			// A path inside .claude/ reaches .claude/CLAUDE.md twice, once as
-			// that directory's own file and once from the project above it.
-			if !slices.Contains(found, p) {
+			// A path inside .claude/ reaches that directory's files twice, once
+			// as its own and once from the project above it, where a CLAUDE.md
+			// may turn out to be the same file under the name that wins.
+			i := slices.IndexFunc(found, func(q string) bool { return p == q || repeats(p, q) })
+			switch {
+			case i < 0:
 				found = append(found, p)
+			case filepath.Base(found[i]) == "AGENTS.md":
+				found[i] = p
 			}
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
@@ -187,12 +224,9 @@ func Sources(root string) ([]string, error) {
 		// `.claude` directory, and it needs scopeOf to place its globs.
 		switch d.Name() {
 		case "AGENTS.md":
-			project := filepath.Dir(p)
-			if filepath.Base(project) == ".claude" {
-				project = filepath.Dir(project)
-			}
-			if !slices.Contains(inDir(project), p) {
-				return nil // the same file as a CLAUDE.md, listed under that name
+			// Cleaned, because a root given as ./AGENTS.md arrives uncleaned.
+			if !slices.Contains(inDir(projectOf(p)), filepath.Clean(p)) {
+				return nil // a CLAUDE.md's text again, listed under that name
 			}
 			fallthrough
 		case "CLAUDE.md", "CLAUDE.local.md":
