@@ -27,6 +27,18 @@
   walk up reached it twice, and `onsetter list` printed each of its asks
   twice.
 
+- **A reminder shown to a subagent no longer counts as shown to its parent.**
+  A subagent's hook calls carry the parent's `session_id` plus an `agent_id`,
+  and the store looked only at the first, so whichever of them edited first
+  used up the reminder for the other. Each now has its own record of
+  reminders shown, and a compaction re-arms only the agent that was
+  compacted. Repeat counts and the `untouched:` path set still cover the whole
+  session. `hooks/hooks.json` sends the new field; a manual install reads it
+  from stdin and needs no re-run. `ONSETTER_LIVE_CLAUDE=1 go test
+  ./cmd/onsetter -run TestLivePluginReminderAfterSubagent` on Claude Code
+  2.1.358 has a subagent write one file and the main session another: both
+  got the reminder with the field sent, and only the subagent did without it.
+
 - **A reminder is shown again after a compaction.** An ask with no content
   gate fires once per session on the reasoning that its sentence is already
   in context, and a compaction is when that stops being true: the store went
@@ -34,11 +46,9 @@
   `onsetter install` now also wire `PostCompact`, which drops the reminder
   keys from the session store so each one may fire once more. Counts on
   matched asks and the `untouched:` path set are kept. The hook emits
-  nothing, since `PostCompact` accepts no `additionalContext`. The store is
-  per session id and doesn't tell a subagent from the main conversation. A
-  subagent's compaction fires the hook under the parent's session id, so it
-  re-arms the one shared reminder, and whichever of the two edits next is
-  shown it. Checked against Claude Code
+  nothing, since `PostCompact` accepts no `additionalContext`. A
+  subagent's compaction fires the hook too, and re-arms that subagent's
+  reminders only (see the entry above). Checked against Claude Code
   2.1.358 with `ONSETTER_LIVE_CLAUDE=1 go test ./cmd/onsetter -run
   TestLivePluginReminderAfterCompaction`: over a Write, a `/compact` and a
   second Write, the reminder was sent twice with the hook wired and once

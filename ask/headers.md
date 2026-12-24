@@ -591,7 +591,8 @@ A block with no content gate quotes nothing — it's a reminder, and it fires
 once per session however many files it governs, then stays quiet: a second
 firing would be the literal same sentence, with nothing new in it. A
 compaction re-arms it, since that can take the first showing out of the
-model's context. `has:`
+model's context. A subagent has its own context, so it is shown the reminder
+once itself, and that showing doesn't use up the main session's. `has:`
 gates on the file as it stands but never contributes a quote either, so a
 `has:`-only block is a reminder too. So is a firing reached through
 `cues:` — a cued hit never checks its own gate, so it never has anything to
@@ -606,7 +607,8 @@ instead of going quiet. An occurrence is the quote *and* the edit around it —
 "you nod" in one file and "you nod" in an unrelated one are different
 occurrences and both fire on their own first sighting, unmarked; the same
 edit repeated byte-for-byte is the same occurrence and its count keeps
-climbing rather than resetting.
+climbing rather than resetting. The count is the session's, whichever agent
+made the edit.
 
 That's a real change from every earlier release, not a tightening of the old
 default: the old key hashed the quote alone, so two different occurrences
@@ -621,7 +623,7 @@ thing in this loop suited to make it: the model reading the marker, not a
 session file that can't tell those two cases apart.
 
 One invariant this changes: a reminder still has a ceiling of exactly one
-firing per session, plus one per compaction, since it has only ever had one
+firing per agent in a session, plus one per compaction, since it has only ever had one
 possible key. A matched
 ask no longer does — "an ask can fire at most once per distinct string its
 regex can match" was true when the key was the string alone; now the key

@@ -101,7 +101,8 @@ The two kinds of block get opposite treatment without either declaring
 itself. No content gate means nothing to quote: it fires once per session
 however many files it governs, then goes quiet — a reminder, and a second
 firing would be the literal same sentence (a compaction re-arms it, because
-the first showing may be gone from context). A `when:`, `added:`, `removed:`
+the first showing may be gone from context, and each subagent gets its own
+first showing, because it has its own context). A `when:`, `added:`, `removed:`
 or `evokes:` block is different: it always fires, on every occurrence, for
 the whole session — marked `(asked N× already this session)` once a given
 occurrence (the quote plus the edit around it, not the quote alone) recurs.

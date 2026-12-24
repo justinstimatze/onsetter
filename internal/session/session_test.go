@@ -341,7 +341,7 @@ func TestRearmForgetsRemindersAndNothingElse(t *testing.T) {
 	s.Record(matched)
 	s.Touch("/repo/a.md")
 
-	Open("rearm").Rearm()
+	Open("rearm").Rearm("")
 
 	after := Open("rearm")
 	if after.Fired(reminder) {
@@ -360,8 +360,8 @@ func TestRearmForgetsRemindersAndNothingElse(t *testing.T) {
 func TestRearmWithNothingRecordedWritesNothing(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
-	Open("quiet").Rearm()
-	Open("").Rearm() // a session with no usable id never persists
+	Open("quiet").Rearm("")
+	Open("").Rearm("") // a session with no usable id never persists
 	if _, err := os.Stat(filepath.Join(cache, "onsetter", "sessions", "quiet")); !os.IsNotExist(err) {
 		t.Errorf("Rearm created a session file: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestRecordFromACallInFlightDoesNotUndoRearm(t *testing.T) {
 	Open("inflight").Record(reminder, matched)
 
 	inFlight := Open("inflight")
-	Open("inflight").Rearm()
+	Open("inflight").Rearm("")
 	inFlight.Record(matched)
 
 	after := Open("inflight")
@@ -386,5 +386,36 @@ func TestRecordFromACallInFlightDoesNotUndoRearm(t *testing.T) {
 	}
 	if got := after.Count(matched); got != 2 {
 		t.Errorf("matched ask's count = %d, want 2", got)
+	}
+}
+
+// Each agent's reminders are its own, down to an id with the store's own
+// separators in it, and what a subagent leaves in the file is still one
+// `key:count` per line.
+func TestReminderKeyKeepsAgentsApart(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	agents := []string{"", "a1", "a2", "with:colon", "with\nnewline", "with@at", "a/b"}
+	for _, a := range agents {
+		Open("agents").Record(ReminderKey("abc123", a))
+	}
+	for _, compacted := range agents {
+		Open("agents").Rearm(compacted)
+		s := Open("agents")
+		for _, a := range agents {
+			if got, want := s.Fired(ReminderKey("abc123", a)), a != compacted; got != want {
+				t.Errorf("after compacting %q, agent %q reads as shown = %v, want %v", compacted, a, got, want)
+			}
+		}
+		s.Record(ReminderKey("abc123", compacted))
+	}
+}
+
+// The main session's key has to stay the bare ask ID: it is what older
+// binaries wrote, and one may be sharing this file.
+func TestReminderKeyForTheMainSessionIsTheBareID(t *testing.T) {
+	for _, agent := range []string{"", "${agent_id}"} {
+		if got := ReminderKey("abc123", agent); got != "abc123" {
+			t.Errorf("ReminderKey(%q) = %q, want the bare ask ID", agent, got)
+		}
 	}
 }

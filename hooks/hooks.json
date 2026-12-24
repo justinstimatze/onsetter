@@ -23,6 +23,7 @@
             "onFailure": "continue",
             "input": {
               "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
               "tool_name": "${tool_name}",
               "tool_use_id": "${tool_use_id}",
               "cwd": "${cwd}",
@@ -47,6 +48,7 @@
             "onFailure": "continue",
             "input": {
               "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
               "hook_event_name": "PostCompact"
             }
           }

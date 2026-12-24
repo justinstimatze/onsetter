@@ -85,8 +85,8 @@ func TestPluginWiresPostCompact(t *testing.T) {
 		t.Fatalf("%s has %d mcp_tool hook(s) on PostCompact, want 1", pluginHooksPath, len(hooks))
 	}
 	input, _ := hooks[0]["input"].(map[string]any)
-	if input["hook_event_name"] != "PostCompact" || input["session_id"] != "${session_id}" {
-		t.Errorf("PostCompact input = %v, want the event name and the session id", input)
+	if input["hook_event_name"] != "PostCompact" || input["session_id"] != "${session_id}" || input["agent_id"] != "${agent_id}" {
+		t.Errorf("PostCompact input = %v, want the event name, the session id and the agent id", input)
 	}
 	schema := hookTool().InputSchema.Properties
 	for key := range input {

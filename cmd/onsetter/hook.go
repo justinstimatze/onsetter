@@ -18,8 +18,11 @@ import (
 // or the PostCompact that dispatch answers by re-arming reminders.
 type payload struct {
 	SessionID string `json:"session_id"`
-	Event     string `json:"hook_event_name"`
-	ToolName  string `json:"tool_name"`
+	// AgentID is set when a subagent made the call, or was the one compacted.
+	// SessionID is its parent's. Blank means the main session.
+	AgentID  string `json:"agent_id"`
+	Event    string `json:"hook_event_name"`
+	ToolName string `json:"tool_name"`
 	// ToolUseID names one tool call, so a retried attempt carries the same
 	// one. Only serve sets it: Claude Code retries mcp_tool hooks and never
 	// command hooks, and a session wired both ways runs both transports for
@@ -109,7 +112,7 @@ func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, err
 	if p.Event == "PostCompact" {
 		// No output: PostCompact accepts no additionalContext, and the next
 		// edit a reminder governs is where it belongs anyway.
-		session.Open(p.SessionID).Rearm()
+		session.Open(p.SessionID).Rearm(p.AgentID)
 		return nil, nil
 	}
 	if p.ToolName == "Bash" {
@@ -205,7 +208,8 @@ func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, err
 	// marked with a running count instead. A reminder / has:-only / cued
 	// hit (Matched == "") has nothing to distinguish a repeat from the
 	// first firing — the literal same sentence — so it keeps the original
-	// suppress-after-first behavior. always: skips tracking for either
+	// suppress-after-first behavior, per agent: a subagent's context isn't
+	// its parent's. always: skips tracking for either
 	// bucket: for a reminder that's unchanged from before (bypass
 	// suppression); for a matched ask it now only means "don't clutter this
 	// one with a count," since firing every time is already the default.
@@ -217,7 +221,7 @@ func dispatch(p payload, findAsks func(string) ([]*ask.Ask, []error)) (*out, err
 			continue
 		}
 		if h.Matched == "" {
-			key := session.Key(h.Ask.ID(), "", "")
+			key := session.ReminderKey(h.Ask.ID(), p.AgentID)
 			if store.Fired(key) {
 				continue
 			}

@@ -13,7 +13,10 @@
 // produced it. A reminder (nothing quoted) still suppresses after the
 // first sighting, because a second firing of a bare reminder is the
 // literal same sentence, not a new occurrence with anything new to say —
-// until a compaction takes the first one out of context; see Rearm.
+// until a compaction takes the first one out of context; see Rearm. Whose
+// context that is matters too: a subagent runs under its parent's session id
+// with a context of its own, so what it was shown is kept apart; see
+// ReminderKey.
 package session
 
 import (
@@ -145,6 +148,29 @@ func Key(id, matched, edit string) string {
 	return keyed(id, matched+"\x00"+edit)
 }
 
+// ReminderKey is the key a reminder is recorded under: the bare ask ID for the
+// main session, and the ID with a hash of agentID for a subagent. A subagent
+// carries its parent's session id but not its context, so a reminder shown to
+// one says nothing about whether the other has read it.
+//
+// Only reminders are kept per agent, because only a reminder is suppressed on
+// the strength of having been read. A matched ask's count, the touched set and
+// the journal are facts about the session's edits, whoever made them.
+//
+// The agent is hashed because the store is one key per line and splits on ":",
+// and nothing promises what an agent id may contain. One still holding "${" is
+// a hook input template nobody substituted, and names nobody: it is read as
+// the main session, which is where every agent was recorded before this.
+func ReminderKey(id, agentID string) string { return id + agentScope(agentID) }
+
+func agentScope(agentID string) string {
+	if agentID == "" || strings.Contains(agentID, "${") {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(agentID))
+	return "@" + hex.EncodeToString(sum[:])[:8]
+}
+
 func keyed(id, material string) string {
 	sum := sha256.Sum256([]byte(material))
 	return id + ":" + hex.EncodeToString(sum[:])[:8]
@@ -225,18 +251,19 @@ func (s *Store) writeSeen() {
 	_ = secfile.WriteFile(s.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
-// Rearm forgets every reminder shown so far, so each one can be shown once
-// more. It is for a compaction: a reminder is suppressed because its sentence
+// Rearm forgets every reminder shown so far to one agent, or to the main
+// session when agentID is blank, so each can be shown to it once more. It is for a compaction: a reminder is suppressed because its sentence
 // is already in the model's context, and a compaction is the moment that
 // stops being true.
 //
-// Only reminders are dropped, the keys Key left bare. A matched ask was never
+// Only that agent's reminders are dropped, the keys ReminderKey made for it:
+// nobody else's context was compacted. A matched ask was never
 // suppressed, and its count is a fact about the session that a compaction
 // doesn't change. The touched set stays for the same reason.
 //
 // A hook call in flight across this can't undo it: Record starts from the file
 // as it stands, not from what the call read when it opened the store.
-func (s *Store) Rearm() {
+func (s *Store) Rearm(agentID string) {
 	if s.path == "" {
 		return
 	}
@@ -247,8 +274,12 @@ func (s *Store) Rearm() {
 	if err != nil {
 		return // nothing recorded, so nothing to forget
 	}
+	scope := agentScope(agentID)
 	for k := range current {
-		if !strings.Contains(k, ":") {
+		if strings.Contains(k, ":") {
+			continue // a matched ask's count
+		}
+		if at := strings.IndexByte(k, '@'); (at < 0 && scope == "") || (at >= 0 && k[at:] == scope) {
 			delete(current, k)
 		}
 	}
