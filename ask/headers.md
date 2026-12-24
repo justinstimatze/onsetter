@@ -34,8 +34,8 @@ the author believes it is watching.
 
 ## Where the block goes
 
-Onsetter reads `CLAUDE.md`, `CLAUDE.local.md` and `<dir>/.claude/CLAUDE.md` in
-every directory from the file being edited up to the one holding `.git`. Asks
+Onsetter reads `CLAUDE.md`, `CLAUDE.local.md`, `<dir>/.claude/CLAUDE.md`,
+`AGENTS.md` and `<dir>/.claude/AGENTS.md` in every directory from the file being edited up to the one holding `.git`. Asks
 from all of them apply, outermost first, so a repo-wide ask and a
 directory-local one both fire.
 

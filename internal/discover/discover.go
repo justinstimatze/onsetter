@@ -1,9 +1,11 @@
-// Package discover finds the CLAUDE.md files whose asks could govern a path.
+// Package discover finds the CLAUDE.md and AGENTS.md files whose asks could
+// govern a path.
 package discover
 
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/justinstimatze/onsetter/ask"
@@ -15,9 +17,37 @@ import (
 // conventions there — a repo that gitignores `.claude/*` keeps its guidance
 // out of the tree it publishes. Asks from it are scoped to the parent directory,
 // not to `.claude/`, or every glob in the file would match nothing.
-var Names = []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"}
+//
+// Claude Code reads the AGENTS.md pair only when no CLAUDE.md applies, by
+// default. onsetter reads them always: an ask fence means nothing to any other
+// reader, so one that is there was put there to fire, and whether it does
+// shouldn't turn on a CLAUDE.md being added three directories up.
+var Names = []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md"}
 
-// Roots returns the CLAUDE.md files governing path, outermost first. It walks
+// inDir returns which of Names exist in dir. An AGENTS.md that is the same
+// file as one already found is left out: a CLAUDE.md symlinked to AGENTS.md is
+// a common way to share one file between tools, and reading it under both
+// names would ask every question twice.
+func inDir(dir string) []string {
+	var found []string
+	var infos []os.FileInfo
+	for _, n := range Names {
+		p := filepath.Join(dir, n)
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		if filepath.Base(n) == "AGENTS.md" &&
+			slices.ContainsFunc(infos, func(o os.FileInfo) bool { return os.SameFile(o, st) }) {
+			continue
+		}
+		found = append(found, p)
+		infos = append(infos, st)
+	}
+	return found
+}
+
+// Roots returns the instruction files governing path, outermost first. It walks
 // up from the file's directory and stops after the directory holding .git, or
 // at $HOME, whichever comes first.
 //
@@ -34,9 +64,10 @@ func Roots(path string) []string {
 
 	var found []string
 	for {
-		for _, n := range Names {
-			p := filepath.Join(dir, n)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		for _, p := range inDir(dir) {
+			// A path inside .claude/ reaches .claude/CLAUDE.md twice, once as
+			// that directory's own file and once from the project above it.
+			if !slices.Contains(found, p) {
 				found = append(found, p)
 			}
 		}
@@ -131,7 +162,7 @@ func scopeOf(src string) string {
 	return filepath.Dir(dir)
 }
 
-// Sources lists every CLAUDE.md under root that contains at least one ask, or
+// Sources lists every CLAUDE.md or AGENTS.md under root that contains at least one ask, or
 // that tried to and failed. Used by lint.
 //
 // A file whose only block is malformed has to be in this list. Dropping it —
@@ -155,6 +186,15 @@ func Sources(root string) ([]string, error) {
 		// entry there but arrives here as a plain `CLAUDE.md` inside a
 		// `.claude` directory, and it needs scopeOf to place its globs.
 		switch d.Name() {
+		case "AGENTS.md":
+			project := filepath.Dir(p)
+			if filepath.Base(project) == ".claude" {
+				project = filepath.Dir(project)
+			}
+			if !slices.Contains(inDir(project), p) {
+				return nil // the same file as a CLAUDE.md, listed under that name
+			}
+			fallthrough
 		case "CLAUDE.md", "CLAUDE.local.md":
 			if rs, perr := ParseSource(p); len(rs) > 0 || perr != nil {
 				out = append(out, p)

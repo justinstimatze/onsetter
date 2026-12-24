@@ -566,6 +566,10 @@ conventions out of the tree they publish. Its asks scope to the parent
 directory, not to `.claude/`, so `in: internal/**/*.go` in
 `<root>/.claude/CLAUDE.md` means what it looks like it means.
 
+`AGENTS.md` and `<dir>/.claude/AGENTS.md` are read the same way, whether or not
+there is a `CLAUDE.md` too. One that a `CLAUDE.md` beside it symlinks to is
+read once.
+
 ### Replay before you wire
 
 The ask at the top of this page is one of this repo's own two — both live in

@@ -183,3 +183,65 @@ func TestHeaderlessBlockErrorSaysWhatToDo(t *testing.T) {
 		t.Errorf("error does not mention the blank line: %v", err)
 	}
 }
+
+// Claude Code reads AGENTS.md itself in a repo with no CLAUDE.md, so an ask
+// written there looks wired. Both discovery paths have to see it: Asks is what
+// fires, and Sources is what lint and status report on.
+func TestAgentsMdIsReadLikeClaudeMd(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".git", "HEAD"), "")
+	write(t, filepath.Join(dir, "AGENTS.md"), "```ask\nin: internal/**\n\nRoot.\n```\n")
+	write(t, filepath.Join(dir, ".claude", "AGENTS.md"), "```ask\nin: internal/**\n\nDot.\n```\n")
+
+	asks, errs := Asks(filepath.Join(dir, "internal", "a.go"))
+	if len(errs) != 0 || len(asks) != 2 {
+		t.Fatalf("got %d ask(s), %v; want both AGENTS.md files read", len(asks), errs)
+	}
+	for _, a := range asks {
+		if a.Dir != dir {
+			t.Errorf("%s scopes its globs to %q, want the project root %q", a.Source, a.Dir, dir)
+		}
+	}
+	sources, err := Sources(dir)
+	if err != nil || len(sources) != 2 {
+		t.Errorf("lint would see %v, %v; want both files", sources, err)
+	}
+}
+
+// One file under two names is one set of asks. The CLAUDE.md name wins, so an
+// ask in a repo that already had the symlink keeps the location it printed.
+func TestAgentsMdSharedWithClaudeMdIsReadOnce(t *testing.T) {
+	for _, link := range []string{"CLAUDE.md", ".claude/CLAUDE.md"} {
+		t.Run(link, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, ".git", "HEAD"), "")
+			write(t, filepath.Join(dir, "AGENTS.md"), "```ask\nname: one\nwhen: x\n\nAsk.\n```\n")
+			claude := filepath.Join(dir, link)
+			if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(dir, "AGENTS.md"), claude); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := Roots(filepath.Join(dir, "a.md")); len(got) != 1 || got[0] != claude {
+				t.Errorf("Roots = %v, want only %s", got, claude)
+			}
+			if got, err := Sources(dir); err != nil || len(got) != 1 || got[0] != claude {
+				t.Errorf("Sources = %v, %v, want only %s", got, err, claude)
+			}
+		})
+	}
+}
+
+// Editing a file inside .claude/ passes .claude/CLAUDE.md twice on the way up.
+func TestRootsListsDotClaudeOnceForAFileInsideIt(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".git", "HEAD"), "")
+	claude := filepath.Join(dir, ".claude", "CLAUDE.md")
+	write(t, claude, "```ask\nwhen: x\n\nAsk.\n```\n")
+
+	if got := Roots(filepath.Join(dir, ".claude", "notes.md")); len(got) != 1 || got[0] != claude {
+		t.Errorf("Roots = %v, want %s once", got, claude)
+	}
+}

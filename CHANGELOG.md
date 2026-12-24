@@ -2,6 +2,20 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **Asks in `AGENTS.md` and `.claude/AGENTS.md` are read.** Claude Code's
+  memory docs say it reads `AGENTS.md` by default in a repo with no
+  `CLAUDE.md`; an ask written there looked wired and never fired, and
+  `onsetter lint` reported 0 asks in 0 files. onsetter reads both whether or
+  not a `CLAUDE.md` exists. An `AGENTS.md` that is the same file as a
+  `CLAUDE.md` beside it (the usual symlink) is read once, under the
+  `CLAUDE.md` name. `BenchmarkServeOverOneConnection`, five runs each way on
+  an i7-11700K, shows no difference outside its own spread: 197–247 µs with
+  the two extra stats per directory, 196–244 µs without.
+
+- **`.claude/CLAUDE.md` is listed once for a file inside `.claude/`.** The
+  walk up reached it twice, and `onsetter list` printed each of its asks
+  twice.
+
 - **A reminder is shown again after a compaction.** An ask with no content
   gate fires once per session on the reasoning that its sentence is already
   in context, and a compaction is when that stops being true: the store went

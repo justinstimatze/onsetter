@@ -24,7 +24,7 @@ lifetime; `Write`/`Edit`/`Bash`/`Read` are the same trust boundary either
 way, one-shot process or persistent one. The manual Go-binary install is
 unaffected — still one process per call.
 
-**What it reads.** The `CLAUDE.md` and `CLAUDE.local.md` files between an
+**What it reads.** The `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` files between an
 edited file and its repository root, the pending tool call on stdin, and —
 only when an ask sets `requires:` — whether a named executable exists. That
 name comes from the `CLAUDE.md`, the same trust boundary as everything else

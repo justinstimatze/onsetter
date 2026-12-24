@@ -87,7 +87,7 @@ const usage = `onsetter — asks that arrive at the edit, not at session start.
                              drafting an ask; it is the only complete list.
   onsetter --version
 
-An ask is a fenced block in any CLAUDE.md:
+An ask is a fenced block in any CLAUDE.md or AGENTS.md:
 
     ` + "```" + `ask
     in: corpus/{locations,chars}/**

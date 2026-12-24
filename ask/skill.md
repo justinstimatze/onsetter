@@ -1,11 +1,11 @@
 ---
 name: onsetter
-description: How to write, measure and wire an onsetter ask — prose in a fenced ask block inside an ordinary CLAUDE.md, injected in front of the Write or Edit that trips its gate. Read this before adding or changing an ask block, before picking a header (requires, in, not-in, on, not, has, untouched, added, removed, when, evokes, revisit, always, block, name, cues, fires-on, silent-on), and whenever a CLAUDE.md in the tree already contains ask fences. Covers where the block goes, the replay-before-wiring rule, why a wide gate now costs more than it used to, what replay cannot measure, how one ask can cue another by name, when block: true is warranted over an advisory firing, and how fires-on:/silent-on: prove a gate isn't dark.
+description: How to write, measure and wire an onsetter ask — prose in a fenced ask block inside an ordinary CLAUDE.md, injected in front of the Write or Edit that trips its gate. Read this before adding or changing an ask block, before picking a header (requires, in, not-in, on, not, has, untouched, added, removed, when, evokes, revisit, always, block, name, cues, fires-on, silent-on), and whenever a CLAUDE.md or AGENTS.md in the tree already contains ask fences. Covers where the block goes, the replay-before-wiring rule, why a wide gate now costs more than it used to, what replay cannot measure, how one ask can cue another by name, when block: true is warranted over an advisory firing, and how fires-on:/silent-on: prove a gate isn't dark.
 ---
 
 # Writing an onsetter ask
 
-An ask is a fenced block in an ordinary `CLAUDE.md`, opened with the exact
+An ask is a fenced block in an ordinary `CLAUDE.md` or `AGENTS.md`, opened with the exact
 keyword `ask`: headers, one blank line, then prose, all inside the fence.
 Onsetter runs as a `PreToolUse` hook on Write and Edit. When a block's gates
 match the pending edit, its body is injected in front of that edit.
