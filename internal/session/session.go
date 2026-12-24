@@ -185,14 +185,12 @@ func (s *Store) Record(ids ...string) {
 	}
 	defer unlock()
 
+	// The file on disk wins over this process's older view of it: a reminder
+	// missing from it now was taken out by Rearm since Open, and writing it
+	// back would undo that. The view only stands in for a file that's gone.
 	current, err := readSeen(s.path)
 	if err != nil {
-		current = map[string]int{}
-	}
-	for k, n := range s.seen {
-		if _, ok := current[k]; !ok {
-			current[k] = n
-		}
+		current = s.seen
 	}
 	for _, id := range ids {
 		current[id]++
@@ -236,10 +234,8 @@ func (s *Store) writeSeen() {
 // suppressed, and its count is a fact about the session that a compaction
 // doesn't change. The touched set stays for the same reason.
 //
-// A hook process that read the store before this and records after it writes
-// its older view of the reminders back. That takes a tool call in flight
-// across the compaction, and costs what every compaction cost before this
-// existed: those reminders stay quiet.
+// A hook call in flight across this can't undo it: Record starts from the file
+// as it stands, not from what the call read when it opened the store.
 func (s *Store) Rearm() {
 	if s.path == "" {
 		return

@@ -366,3 +366,25 @@ func TestRearmWithNothingRecordedWritesNothing(t *testing.T) {
 		t.Errorf("Rearm created a session file: %v", err)
 	}
 }
+
+// A tool call can open the store, have a compaction land, and record after
+// it — a background subagent writing while the main conversation compacts.
+// Its older view of the store must not silence the reminders again.
+func TestRecordFromACallInFlightDoesNotUndoRearm(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := Key("reminder", "", "")
+	matched := Key("matched", "TODO", "a TODO here")
+	Open("inflight").Record(reminder, matched)
+
+	inFlight := Open("inflight")
+	Open("inflight").Rearm()
+	inFlight.Record(matched)
+
+	after := Open("inflight")
+	if after.Fired(reminder) {
+		t.Error("a call in flight across the compaction put the reminder back as already shown")
+	}
+	if got := after.Count(matched); got != 2 {
+		t.Errorf("matched ask's count = %d, want 2", got)
+	}
+}
