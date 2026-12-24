@@ -35,14 +35,20 @@
   keys from the session store so each one may fire once more. Counts on
   matched asks and the `untouched:` path set are kept. The hook emits
   nothing, since `PostCompact` accepts no `additionalContext`. The store is
-  per session id and doesn't tell a subagent from the main conversation, so
-  if a subagent's compaction fires the hook (not checked), it re-arms both,
-  at the cost of one repeated sentence. Checked against Claude Code
+  per session id and doesn't tell a subagent from the main conversation. A
+  subagent's compaction fires the hook under the parent's session id, so it
+  re-arms the one shared reminder, and whichever of the two edits next is
+  shown it. Checked against Claude Code
   2.1.358 with `ONSETTER_LIVE_CLAUDE=1 go test ./cmd/onsetter -run
   TestLivePluginReminderAfterCompaction`: over a Write, a `/compact` and a
   second Write, the reminder was sent twice with the hook wired and once
-  without it. Automatic compaction was not run live. An existing manual
+  without it. An automatic
+  compaction and a subagent's were run on the same version against a mock
+  API, and each fired the hook once. An existing manual
   install needs `onsetter install` re-run, and `onsetter status` says so.
+  Don't re-run it on Claude Code older than 2.1.76, which has no `PostCompact`:
+  2.1.75, run against the mock, ignored every hook in a settings file that
+  named it.
 
 - **A retried `mcp_tool` hook call now gets the answer its first attempt
   would have.** Claude Code 2.1.354's changelog says `mcp_tool` hooks are

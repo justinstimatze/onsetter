@@ -25,7 +25,9 @@ way, one-shot process or persistent one. The manual Go-binary install is
 unaffected — still one process per call.
 
 **What it reads.** The `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` files between an
-edited file and its repository root, the pending tool call on stdin, and —
+edited file and its repository root (an `AGENTS.md` even where Claude Code
+itself skips it for a `CLAUDE.md`, so read both in a repository you didn't
+write), the pending tool call on stdin, and —
 only when an ask sets `requires:` — whether a named executable exists. That
 name comes from the `CLAUDE.md`, the same trust boundary as everything else
 here: a bare name is resolved by searching `$PATH`, the same as a shell

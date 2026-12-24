@@ -148,7 +148,9 @@ onsetter install
 `onsetter install` writes its settings entries (`PreToolUse`, where asks
 fire, and `PostCompact`, which re-arms reminders) into
 `~/.claude/settings.local.json`. Re-running converges instead of stacking, and
-it leaves every other project's hooks alone. From a clone, `make wire` does
+it leaves every other project's hooks alone. It needs Claude Code 2.1.76 or
+later: an older one doesn't know `PostCompact` and ignores every hook in a
+settings file that names it. From a clone, `make wire` does
 both and stamps the version from the git tag. It also writes
 `~/.claude/skills/onsetter/SKILL.md` itself, which is how *writing* an ask
 becomes discoverable — the hook needs no such thing, since it fires on the
