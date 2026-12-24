@@ -2,6 +2,13 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **`onsetter status` finds the installed plugin's MCP wiring.** It looked for
+  `.mcp.json` in `plugins/cache/<marketplace>/onsetter`, but Claude Code keeps
+  one folder per version below that, so every plugin install was reported as
+  unwired and told to update. It now checks the version
+  `installed_plugins.json` names, and lists any other cached version as not
+  the installed one.
+
 - **Asks in `AGENTS.md` and `.claude/AGENTS.md` are read.** Claude Code's
   memory docs say it reads `AGENTS.md` by default in a repo with no
   `CLAUDE.md`; an ask written there looked wired and never fired, and

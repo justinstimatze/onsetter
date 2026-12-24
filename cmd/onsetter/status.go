@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -217,15 +218,15 @@ func statusReadWiring(asks []*ask.Ask, readWired bool, dir string) int {
 // MCP handshake.
 func statusPlugin(manualWired bool) (bad int, mcpConfigured bool) {
 	home := os.Getenv("HOME")
-	cacheHits, _ := filepath.Glob(filepath.Join(home, ".claude", "plugins", "cache", "*", "onsetter"))
+	inUse, leftover := pluginCopies(filepath.Join(home, ".claude", "plugins"))
 	dataHits, _ := filepath.Glob(filepath.Join(home, ".claude", "plugins", "data", "onsetter*"))
 
-	if len(cacheHits) == 0 && len(dataHits) == 0 {
+	if len(inUse) == 0 && len(leftover) == 0 && len(dataHits) == 0 {
 		fmt.Println("  no marketplace-installed onsetter found under ~/.claude/plugins")
 		return 0, false
 	}
 
-	for _, hit := range cacheHits {
+	for _, hit := range inUse {
 		fmt.Printf("  plugin cache: %s\n", shortOne(hit))
 		mcp := filepath.Join(hit, ".mcp.json")
 		if _, err := os.Stat(mcp); err == nil {
@@ -234,6 +235,9 @@ func statusPlugin(manualWired bool) (bad int, mcpConfigured bool) {
 		} else {
 			fmt.Println("  MCP server wiring: not present in this cached copy — /plugin update to pick up onsetter serve")
 		}
+	}
+	for _, hit := range leftover {
+		fmt.Printf("  also cached, not the installed version: %s\n", shortOne(hit))
 	}
 	for _, hit := range dataHits {
 		bin := filepath.Join(hit, "bin", "onsetter")
@@ -251,6 +255,56 @@ func statusPlugin(manualWired bool) (bad int, mcpConfigured bool) {
 	fmt.Println("  WARNING a manual install is also wired in settings.local.json — every Write/Edit/Bash call runs onsetter hook twice")
 	fmt.Println("  → keep one: uninstall the plugin, or remove the entry `onsetter install` wrote")
 	return 1, mcpConfigured
+}
+
+// pluginCopies finds the cached copies of onsetter under a plugins directory.
+// Claude Code keeps one per version, at cache/<marketplace>/onsetter/<version>,
+// and an update leaves the previous one behind for a while, so the cache alone
+// doesn't say which is running. installed_plugins.json does. Without a
+// readable one every copy counts as in use, except those Claude Code has
+// marked .orphaned_at: guessing wrong there costs a line of output, and
+// guessing by version number can't work, since a version can be a commit id.
+func pluginCopies(plugins string) (inUse, leftover []string) {
+	cached, _ := filepath.Glob(filepath.Join(plugins, "cache", "*", "onsetter", "*"))
+	cached = slices.DeleteFunc(cached, func(p string) bool {
+		st, err := os.Stat(p)
+		return err != nil || !st.IsDir()
+	})
+
+	var record struct {
+		Plugins map[string][]struct {
+			InstallPath string `json:"installPath"`
+		} `json:"plugins"`
+	}
+	b, err := os.ReadFile(filepath.Join(plugins, "installed_plugins.json"))
+	if err != nil || json.Unmarshal(b, &record) != nil || record.Plugins == nil {
+		for _, p := range cached {
+			if _, err := os.Stat(filepath.Join(p, ".orphaned_at")); err == nil {
+				leftover = append(leftover, p)
+			} else {
+				inUse = append(inUse, p)
+			}
+		}
+		return inUse, leftover
+	}
+
+	for name, installs := range record.Plugins {
+		if !strings.HasPrefix(name, "onsetter@") {
+			continue
+		}
+		for _, in := range installs {
+			if in.InstallPath != "" && !slices.Contains(inUse, filepath.Clean(in.InstallPath)) {
+				inUse = append(inUse, filepath.Clean(in.InstallPath))
+			}
+		}
+	}
+	sort.Strings(inUse)
+	for _, p := range cached {
+		if !slices.Contains(inUse, p) {
+			leftover = append(leftover, p)
+		}
+	}
+	return inUse, leftover
 }
 
 // statusDiscovery is lint's own walk, kept in sync deliberately: same
