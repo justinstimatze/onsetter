@@ -12,7 +12,11 @@
 // decided by Key: the ask, plus the text it quoted back and the edit that
 // produced it. A reminder (nothing quoted) still suppresses after the
 // first sighting, because a second firing of a bare reminder is the
-// literal same sentence, not a new occurrence with anything new to say.
+// literal same sentence, not a new occurrence with anything new to say —
+// until a compaction takes the first one out of context; see Rearm. Whose
+// context that is matters too: a subagent runs under its parent's session id
+// with a context of its own, so what it was shown is kept apart; see
+// ReminderKey.
 package session
 
 import (
@@ -72,7 +76,7 @@ func Open(id string) *Store {
 		}
 	}
 
-	seen, err := readSeen(s.path)
+	seen, err := s.readSeenShared()
 	if err != nil {
 		// First sighting of this session; a good moment to sweep old ones,
 		// since it happens once per session rather than once per edit.
@@ -84,9 +88,22 @@ func Open(id string) *Store {
 	return s
 }
 
-// readSeen parses the on-disk key:count format. Shared by Open, which reads
-// it once at session start, and Record, which rereads it under a lock so a
-// concurrent writer's counts are never clobbered.
+// readSeenShared reads the counts while no writer is partway through them. A
+// write truncates the file and then fills it, so an unlocked read could find
+// it empty and take every reminder for one never shown. With no lock file yet
+// there has been no writer to wait for, and a lock that can't be had is read
+// past, as Record writes past it.
+func (s *Store) readSeenShared() (map[string]int, error) {
+	if f, err := os.Open(s.path + ".lock"); err == nil {
+		defer f.Close()                           // releases the lock with it
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_SH) //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+	}
+	return readSeen(s.path)
+}
+
+// readSeen parses the on-disk key:count format. Its callers hold the lock:
+// Open a shared one, and Record and Rearm the exclusive one, so a concurrent
+// writer's counts are never clobbered.
 func readSeen(path string) (map[string]int, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -144,6 +161,29 @@ func Key(id, matched, edit string) string {
 	return keyed(id, matched+"\x00"+edit)
 }
 
+// ReminderKey is the key a reminder is recorded under: the bare ask ID for the
+// main session, and the ID with a hash of agentID for a subagent. A subagent
+// carries its parent's session id but not its context, so a reminder shown to
+// one says nothing about whether the other has read it.
+//
+// Only reminders are kept per agent, because only a reminder is suppressed on
+// the strength of having been read. A matched ask's count, the touched set and
+// the journal are facts about the session's edits, whoever made them.
+//
+// The agent is hashed because the store is one key per line and splits on ":",
+// and nothing promises what an agent id may contain. One still holding "${" is
+// a hook input template nobody substituted, and names nobody: it is read as
+// the main session, which is where every agent was recorded before this.
+func ReminderKey(id, agentID string) string { return id + agentScope(agentID) }
+
+func agentScope(agentID string) string {
+	if agentID == "" || strings.Contains(agentID, "${") {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(agentID))
+	return "@" + hex.EncodeToString(sum[:])[:8]
+}
+
 func keyed(id, material string) string {
 	sum := sha256.Sum256([]byte(material))
 	return id + ":" + hex.EncodeToString(sum[:])[:8]
@@ -177,38 +217,88 @@ func (s *Store) Record(ids ...string) {
 		return
 	}
 
-	lock, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := s.lock()
 	if err != nil {
 		s.recordUnlocked(ids)
 		return
 	}
-	_ = secfile.Narrow(s.path+".lock", 0o600) // O_CREATE only applies the mode on create; narrow an already-existing lock file too
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil { //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
-		s.recordUnlocked(ids)
-		return
-	}
-	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }() //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+	defer unlock()
 
+	// The file on disk wins over this process's older view of it: a reminder
+	// missing from it now was taken out by Rearm since Open, and writing it
+	// back would undo that. The view only stands in for a file that's gone.
 	current, err := readSeen(s.path)
 	if err != nil {
-		current = map[string]int{}
-	}
-	for k, n := range s.seen {
-		if _, ok := current[k]; !ok {
-			current[k] = n
-		}
+		current = s.seen
 	}
 	for _, id := range ids {
 		current[id]++
 	}
 	s.seen = current
+	s.writeSeen()
+}
 
-	lines := make([]string, 0, len(current))
-	for k, n := range current {
+// lock takes this session's exclusive file lock and returns its release.
+func (s *Store) lock() (unlock func(), err error) {
+	f, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_ = secfile.Narrow(s.path+".lock", 0o600)                     // O_CREATE only applies the mode on create; narrow an already-existing lock file too
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil { //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN) //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+		_ = f.Close()
+	}, nil
+}
+
+// writeSeen persists the in-memory counts, one key:count per line.
+func (s *Store) writeSeen() {
+	lines := make([]string, 0, len(s.seen))
+	for k, n := range s.seen {
 		lines = append(lines, k+":"+strconv.Itoa(n))
 	}
 	_ = secfile.WriteFile(s.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+// Rearm forgets every reminder shown so far to one agent, or to the main
+// session when agentID is blank, so each can be shown to it once more. It is
+// for a compaction: a reminder is suppressed because its sentence is already
+// in the model's context, and a compaction is the moment that stops being
+// true.
+//
+// Only that agent's reminders are dropped, the keys ReminderKey made for it:
+// nobody else's context was compacted. A matched ask was never
+// suppressed, and its count is a fact about the session that a compaction
+// doesn't change. The touched set stays for the same reason.
+//
+// A hook call in flight across this can't undo it: Record starts from the file
+// as it stands, not from what the call read when it opened the store.
+func (s *Store) Rearm(agentID string) {
+	if s.path == "" {
+		return
+	}
+	if unlock, err := s.lock(); err == nil {
+		defer unlock()
+	}
+	current, err := readSeen(s.path)
+	if err != nil {
+		return // nothing recorded, so nothing to forget
+	}
+	scope := agentScope(agentID)
+	for k := range current {
+		if strings.Contains(k, ":") {
+			continue // a matched ask's count
+		}
+		if at := strings.IndexByte(k, '@'); (at < 0 && scope == "") || (at >= 0 && k[at:] == scope) {
+			delete(current, k)
+		}
+	}
+	s.seen = current
+	s.writeSeen()
 }
 
 // recordUnlocked is the pre-lock fallback: best effort against a machine
@@ -217,11 +307,7 @@ func (s *Store) recordUnlocked(ids []string) {
 	for _, id := range ids {
 		s.seen[id]++
 	}
-	lines := make([]string, 0, len(s.seen))
-	for k, n := range s.seen {
-		lines = append(lines, k+":"+strconv.Itoa(n))
-	}
-	_ = secfile.WriteFile(s.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	s.writeSeen()
 }
 
 // Touched returns every path written this session, in no particular order.
@@ -262,8 +348,10 @@ type call struct {
 // journalTail bounds how much of the journal a lookup reads. A retry follows
 // its first attempt at once, with at most a batch of parallel tool calls in
 // between, so only the newest entries can ever be the one asked for; reading
-// the tail keeps the cost flat however long the session runs.
-const journalTail = 8 << 10
+// the tail keeps the cost flat however long the session runs. The batch can
+// be every subagent's first call, each entry naming every reminder that agent
+// was shown at some 25 bytes apiece: 20 agents with 30 reminders is 15 KiB.
+const journalTail = 32 << 10
 
 // usableCallID reports whether id can name one tool call. A blank id is a
 // transport that doesn't send one. An id still holding "${" is a hook input

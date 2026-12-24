@@ -2,6 +2,78 @@
 
 ## 2026-09-10 (not yet in a tagged release)
 
+- **`onsetter status` finds the installed plugin's MCP wiring.** It looked for
+  `.mcp.json` in `plugins/cache/<marketplace>/onsetter`, but Claude Code keeps
+  one folder per version below that, so every plugin install was reported as
+  unwired and told to update. It now checks the version
+  `installed_plugins.json` names, and lists any other cached version as not
+  the installed one.
+
+- **Asks in `AGENTS.md` and `.claude/AGENTS.md` are read.** Claude Code's
+  memory docs say it reads `AGENTS.md` by default in a repo with no
+  `CLAUDE.md`; an ask written there looked wired and never fired, and
+  `onsetter lint` reported 0 asks in 0 files. onsetter reads both whether or
+  not a `CLAUDE.md` exists. An `AGENTS.md` that is the same file as a
+  `CLAUDE.md` for the same directory (the usual symlink), or a byte-for-byte
+  copy of it, is read once, under the `CLAUDE.md` name. Copies that differ are
+  two files, and an ask in both fires twice. `BenchmarkServeOverOneConnection`,
+  five runs each way on an i7-11700K, shows no difference outside its own
+  spread: 197–247 µs with the two extra stats per directory, 196–244 µs
+  without. That repo is two directories deep. The same call on a file 30
+  directories down had a median of 589 µs with them and 470 µs without, five
+  runs each.
+
+- **`.claude/CLAUDE.md` is listed once for a file inside `.claude/`.** The
+  walk up reached it twice, and `onsetter list` printed each of its asks
+  twice.
+
+- **A reminder shown to a subagent no longer counts as shown to its parent.**
+  A subagent's hook calls carry the parent's `session_id` plus an `agent_id`,
+  and the store looked only at the first, so whichever of them edited first
+  used up the reminder for the other. Each now has its own record of
+  reminders shown, and a compaction re-arms only the agent that was
+  compacted. Repeat counts and the `untouched:` path set still cover the whole
+  session. `hooks/hooks.json` sends the new field; a manual install reads it
+  from stdin and needs no re-run. `ONSETTER_LIVE_CLAUDE=1 go test
+  ./cmd/onsetter -run TestLivePluginReminderAfterSubagent` on Claude Code
+  2.1.358 has a subagent write one file and the main session another: both
+  got the reminder with the field sent, and only the subagent did without it.
+
+- **A reminder is no longer repeated because another call was writing the
+  session file.** A write empties the file before filling it, and a call that
+  read it in between took every reminder for unshown. Reads now wait for the
+  write to finish. With 20 agents making 40 tool calls at a time against a
+  real `onsetter serve`, 689 of 1,800 calls repeated a reminder their agent
+  had already been shown before this, and none did after.
+
+- **A burst of retried subagent calls keeps its reminders.** Every subagent's
+  first call now journals the reminders it was shown, and a retry looked for
+  its entry in the last 8 KiB only. With 20 subagents and 30 reminders, 10 of
+  the 20 retries came back without them; it now looks through 32 KiB, and all
+  20 match. `BenchmarkRewindMissAgainstAFullTail`, the worst case, went from
+  about 6 to 14 µs.
+
+- **A reminder is shown again after a compaction.** An ask with no content
+  gate fires once per session on the reasoning that its sentence is already
+  in context, and a compaction is when that stops being true: the store went
+  on suppressing it for the rest of the session. `hooks/hooks.json` and
+  `onsetter install` now also wire `PostCompact`, which drops the reminder
+  keys from the session store so each one may fire once more. Counts on
+  matched asks and the `untouched:` path set are kept. The hook emits
+  nothing, since `PostCompact` accepts no `additionalContext`. A
+  subagent's compaction fires the hook too, and re-arms that subagent's
+  reminders only (see the entry above). Checked against Claude Code
+  2.1.358 with `ONSETTER_LIVE_CLAUDE=1 go test ./cmd/onsetter -run
+  TestLivePluginReminderAfterCompaction`: over a Write, a `/compact` and a
+  second Write, the reminder was sent twice with the hook wired and once
+  without it. An automatic
+  compaction and a subagent's were run on the same version against a mock
+  API, and each fired the hook once. An existing manual
+  install needs `onsetter install` re-run, and `onsetter status` says so.
+  Don't re-run it on Claude Code older than 2.1.76, which has no `PostCompact`:
+  2.1.75, run against the mock, ignored every hook in a settings file that
+  named it.
+
 - **A retried `mcp_tool` hook call now gets the answer its first attempt
   would have.** Claude Code 2.1.354's changelog says `mcp_tool` hooks are
   retried, "so they may run twice", when their server restarts or its

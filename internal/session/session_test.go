@@ -327,3 +327,131 @@ func BenchmarkJournalAppend(b *testing.B) {
 		s.Journal("toolu_01X13Hdf8YdrXtZ5zuZmBHfL", keys, "/repo/some/path/file.go")
 	}
 }
+
+// A compaction takes a reminder's sentence out of context, so the reminder
+// has to be showable again. A matched ask's count and the written paths are
+// facts about the session, and a compaction doesn't change those.
+func TestRearmForgetsRemindersAndNothingElse(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := Key("reminder", "", "")
+	matched := Key("matched", "TODO", "a TODO here")
+
+	s := Open("rearm")
+	s.Record(reminder, matched)
+	s.Record(matched)
+	s.Touch("/repo/a.md")
+
+	Open("rearm").Rearm("")
+
+	after := Open("rearm")
+	if after.Fired(reminder) {
+		t.Error("the reminder still reads as shown, so it stays quiet for the rest of the session")
+	}
+	if got := after.Count(matched); got != 2 {
+		t.Errorf("matched ask's count = %d, want 2", got)
+	}
+	if !after.HasTouched("/repo/a.md") {
+		t.Error("the written path was forgotten")
+	}
+}
+
+// A compaction in a session where nothing has fired has nothing to forget,
+// and must not leave a file behind saying otherwise.
+func TestRearmWithNothingRecordedWritesNothing(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	Open("quiet").Rearm("")
+	Open("").Rearm("") // a session with no usable id never persists
+	if _, err := os.Stat(filepath.Join(cache, "onsetter", "sessions", "quiet")); !os.IsNotExist(err) {
+		t.Errorf("Rearm created a session file: %v", err)
+	}
+}
+
+// A tool call can open the store, have a compaction land, and record after
+// it — a background subagent writing while the main conversation compacts.
+// Its older view of the store must not silence the reminders again.
+func TestRecordFromACallInFlightDoesNotUndoRearm(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := Key("reminder", "", "")
+	matched := Key("matched", "TODO", "a TODO here")
+	Open("inflight").Record(reminder, matched)
+
+	inFlight := Open("inflight")
+	Open("inflight").Rearm("")
+	inFlight.Record(matched)
+
+	after := Open("inflight")
+	if after.Fired(reminder) {
+		t.Error("a call in flight across the compaction put the reminder back as already shown")
+	}
+	if got := after.Count(matched); got != 2 {
+		t.Errorf("matched ask's count = %d, want 2", got)
+	}
+}
+
+// Each agent's reminders are its own, down to an id with the store's own
+// separators in it, and what a subagent leaves in the file is still one
+// `key:count` per line.
+func TestReminderKeyKeepsAgentsApart(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	agents := []string{"", "a1", "a2", "with:colon", "with\nnewline", "with@at", "a/b"}
+	for _, a := range agents {
+		Open("agents").Record(ReminderKey("abc123", a))
+	}
+	for _, compacted := range agents {
+		Open("agents").Rearm(compacted)
+		s := Open("agents")
+		for _, a := range agents {
+			if got, want := s.Fired(ReminderKey("abc123", a)), a != compacted; got != want {
+				t.Errorf("after compacting %q, agent %q reads as shown = %v, want %v", compacted, a, got, want)
+			}
+		}
+		s.Record(ReminderKey("abc123", compacted))
+	}
+}
+
+// The main session's key has to stay the bare ask ID: it is what older
+// binaries wrote, and one may be sharing this file.
+func TestReminderKeyForTheMainSessionIsTheBareID(t *testing.T) {
+	for _, agent := range []string{"", "${agent_id}"} {
+		if got := ReminderKey("abc123", agent); got != "abc123" {
+			t.Errorf("ReminderKey(%q) = %q, want the bare ask ID", agent, got)
+		}
+	}
+}
+
+// A writer truncates the file before filling it, so a reader that doesn't
+// wait for the lock can find it empty and take every reminder for unshown.
+func TestOpenNeverReadsAHalfWrittenFile(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := ReminderKey("abc123", "a1")
+	Open("busy").Record(reminder)
+	matched := make([]string, 200) // big enough that a write takes a while
+	for i := range matched {
+		matched[i] = Key("def456", "m"+strconv.Itoa(i), "")
+	}
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				Open("busy").Record(matched...)
+			}
+		}
+	}()
+	missed := 0
+	for range 2000 {
+		if !Open("busy").Fired(reminder) {
+			missed++
+		}
+	}
+	close(stop)
+	<-done
+	if missed > 0 {
+		t.Errorf("%d of 2000 opens missed a reminder already recorded", missed)
+	}
+}

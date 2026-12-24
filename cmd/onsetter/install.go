@@ -12,7 +12,8 @@ import (
 	"github.com/justinstimatze/onsetter/internal/secfile"
 )
 
-// cmdInstall writes the one settings entry onsetter will ever need.
+// cmdInstall writes the settings entries onsetter needs: PreToolUse, where
+// asks fire, and PostCompact, which re-arms reminders.
 //
 // The wiring belongs in the tool because settings.local.json is the one piece
 // git cannot carry: it is per-machine, and often gitignored on top of that. A
@@ -72,37 +73,7 @@ func cmdInstall(args []string) error {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
-	pre, _ := hooks["PreToolUse"].([]any)
-
-	// Drop any previous onsetter entry so re-running converges instead of
-	// stacking, and leave every other project's hooks exactly where they are.
-	kept := make([]any, 0, len(pre))
-	for _, e := range pre {
-		entry, ok := e.(map[string]any)
-		if !ok {
-			kept = append(kept, e)
-			continue
-		}
-		inner, _ := entry["hooks"].([]any)
-		survivors := make([]any, 0, len(inner))
-		for _, h := range inner {
-			hm, ok := h.(map[string]any)
-			if !ok {
-				survivors = append(survivors, h)
-				continue
-			}
-			if cmd, _ := hm["command"].(string); isOnsetterHookCommand(cmd) {
-				continue
-			}
-			survivors = append(survivors, h)
-		}
-		if len(survivors) == 0 {
-			continue
-		}
-		entry["hooks"] = survivors
-		kept = append(kept, entry)
-	}
-
+	kept := withoutOnsetter(hooks["PreToolUse"])
 	kept = append(kept, map[string]any{
 		"matcher": "Write|Edit|Bash",
 		"hooks":   []any{map[string]any{"type": "command", "command": command}},
@@ -120,6 +91,11 @@ func cmdInstall(args []string) error {
 		})
 	}
 	hooks["PreToolUse"] = kept
+	// A compaction can drop a reminder from the model's context; this entry is
+	// what tells the session store it may be shown again.
+	hooks["PostCompact"] = append(withoutOnsetter(hooks["PostCompact"]), map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": command}},
+	})
 	root["hooks"] = hooks
 
 	b, err := json.MarshalIndent(root, "", "  ")
@@ -153,7 +129,41 @@ func cmdInstall(args []string) error {
 	return nil
 }
 
-// isOnsetterHookCommand reports whether cmd is an onsetter PreToolUse entry.
+// withoutOnsetter returns one hook event's entries minus any a previous
+// install wrote, so re-running converges instead of stacking, and leaves
+// every other project's hooks exactly where they are.
+func withoutOnsetter(event any) []any {
+	entries, _ := event.([]any)
+	kept := make([]any, 0, len(entries))
+	for _, e := range entries {
+		entry, ok := e.(map[string]any)
+		if !ok {
+			kept = append(kept, e)
+			continue
+		}
+		inner, _ := entry["hooks"].([]any)
+		survivors := make([]any, 0, len(inner))
+		for _, h := range inner {
+			hm, ok := h.(map[string]any)
+			if !ok {
+				survivors = append(survivors, h)
+				continue
+			}
+			if cmd, _ := hm["command"].(string); isOnsetterHookCommand(cmd) {
+				continue
+			}
+			survivors = append(survivors, h)
+		}
+		if len(survivors) == 0 {
+			continue
+		}
+		entry["hooks"] = survivors
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
+// isOnsetterHookCommand reports whether cmd is an onsetter hook entry.
 // Shared with cmdStatus so wiring "already there" and wiring "reported
 // present" cannot drift apart.
 func isOnsetterHookCommand(cmd string) bool {

@@ -23,6 +23,7 @@
             "onFailure": "continue",
             "input": {
               "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
               "tool_name": "${tool_name}",
               "tool_use_id": "${tool_use_id}",
               "cwd": "${cwd}",
@@ -31,6 +32,24 @@
               "new_string": "${tool_input.new_string}",
               "old_string": "${tool_input.old_string}",
               "command": "${tool_input.command}"
+            }
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:onsetter:onsetter",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
+              "hook_event_name": "PostCompact"
             }
           }
         ]

@@ -145,9 +145,12 @@ go install github.com/justinstimatze/onsetter/cmd/onsetter@latest
 onsetter install
 ```
 
-`onsetter install` writes the one settings entry into
+`onsetter install` writes its settings entries (`PreToolUse`, where asks
+fire, and `PostCompact`, which re-arms reminders) into
 `~/.claude/settings.local.json`. Re-running converges instead of stacking, and
-it leaves every other project's hooks alone. From a clone, `make wire` does
+it leaves every other project's hooks alone. It needs Claude Code 2.1.76 or
+later: an older one doesn't know `PostCompact` and ignores every hook in a
+settings file that names it. From a clone, `make wire` does
 both and stamps the version from the git tag. It also writes
 `~/.claude/skills/onsetter/SKILL.md` itself, which is how *writing* an ask
 becomes discoverable — the hook needs no such thing, since it fires on the
@@ -565,6 +568,10 @@ conventions out of the tree they publish. Its asks scope to the parent
 directory, not to `.claude/`, so `in: internal/**/*.go` in
 `<root>/.claude/CLAUDE.md` means what it looks like it means.
 
+`AGENTS.md` and `<dir>/.claude/AGENTS.md` are read the same way, whether or not
+there is a `CLAUDE.md` too. One that is a symlink to, or an identical copy
+of, the `CLAUDE.md` for the same directory is read once.
+
 ### Replay before you wire
 
 The ask at the top of this page is one of this repo's own two — both live in
@@ -778,7 +785,12 @@ live in this format and want opposite treatment, and neither has to declare
 which it is. A block with no content gate is a reminder — you need to know
 the standard exists, and once you do, saying the identical sentence again is
 noise. It quotes nothing, so it fires once per session across every file it
-governs, then stays quiet. A block with a content gate is an inspection —
+governs, then stays quiet. A compaction is the exception: it can take that
+sentence out of the model's context, so a `PostCompact` hook re-arms every
+reminder and each may be shown once more. A subagent is another: it has its
+own context, so each one is shown a reminder once itself, and compacting one
+agent re-arms only that agent's. A block with a content gate is an
+inspection —
 *is this narrator overreach* is a different question about `you nod` in one
 file than the same three words in another — and it fires on every
 occurrence, forever, marked once it's recurred:
@@ -790,7 +802,8 @@ occurrence, forever, marked once it's recurred:
 An occurrence is the quote together with the edit around it: two
 edits sharing a short match are two different questions, and a
 byte-identical repeat of the same edit is still the same occurrence, still
-worth a fresh count.
+worth a fresh count. The count covers the whole session, subagents included,
+and so does the list of written files that `untouched:` reads.
 
 That's not the tightened version of "once per session" — it's the opposite
 of it, and it wasn't the original design. The old key hashed the quote

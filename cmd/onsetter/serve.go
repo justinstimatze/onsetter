@@ -34,6 +34,8 @@ func hookTool() mcp.Tool {
 	return mcp.NewTool("hook",
 		mcp.WithDescription("onsetter's PreToolUse dispatcher. Injects prose from a CLAUDE.md at the Write, Edit, Bash, or Read call it's about."),
 		mcp.WithString("session_id"),
+		mcp.WithString("agent_id"),
+		mcp.WithString("hook_event_name"),
 		mcp.WithString("tool_name"),
 		mcp.WithString("tool_use_id"),
 		mcp.WithString("cwd"),
@@ -56,6 +58,8 @@ func hookToolHandler(warm *discover.Warm) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var p payload
 		p.SessionID = req.GetString("session_id", "")
+		p.AgentID = req.GetString("agent_id", "")
+		p.Event = req.GetString("hook_event_name", "")
 		p.ToolName = req.GetString("tool_name", "")
 		p.ToolUseID = req.GetString("tool_use_id", "")
 		p.Cwd = req.GetString("cwd", "")

@@ -423,7 +423,7 @@ func TestStatusReportsMCPWiringConfigured(t *testing.T) {
 	settings := filepath.Join(t.TempDir(), "settings.local.json") // never written
 
 	home := t.TempDir()
-	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "v1-2-3", "onsetter")
+	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "market", "onsetter", "1.2.3")
 	mkdir(t, cacheDir)
 	write(t, filepath.Join(cacheDir, ".mcp.json"), `{"mcpServers":{"onsetter":{}}}`)
 
@@ -442,7 +442,7 @@ func TestStatusReportsMCPWiringMissingFromOlderCache(t *testing.T) {
 	settings := filepath.Join(t.TempDir(), "settings.local.json")
 
 	home := t.TempDir()
-	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "v1-0-0", "onsetter")
+	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "market", "onsetter", "1.0.0")
 	mkdir(t, cacheDir) // no .mcp.json here — an older cached copy
 
 	out, _ := runStatus(t, bin, repo, settings, home, "status", ".")
@@ -463,7 +463,7 @@ func TestStatusClearsOnReadReportForAPluginOnlyMCPInstall(t *testing.T) {
 	settings := filepath.Join(t.TempDir(), "settings.local.json") // never written
 
 	home := t.TempDir()
-	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "v1-2-3", "onsetter")
+	cacheDir := filepath.Join(home, ".claude", "plugins", "cache", "market", "onsetter", "1.2.3")
 	mkdir(t, cacheDir)
 	write(t, filepath.Join(cacheDir, ".mcp.json"), `{"mcpServers":{"onsetter":{}}}`)
 
@@ -490,5 +490,78 @@ func TestStatusExitsZeroWhenEverythingIsFine(t *testing.T) {
 	out, err := runStatus(t, bin, repo, settings, t.TempDir(), "status", ".")
 	if err != nil {
 		t.Fatalf("want exit 0 when wired, parsing clean, requires: satisfied, and no evokes: phrases:\n%v\n%s", err, out)
+	}
+}
+
+// An install from before PostCompact was wired still fires every ask, so this
+// is advice and not a problem — but nothing else would ever say it.
+func TestStatusSaysWhenPostCompactIsNotWired(t *testing.T) {
+	bin := buildBinary(t)
+	repo := t.TempDir()
+	mkdir(t, filepath.Join(repo, ".git"))
+	settings := filepath.Join(t.TempDir(), "settings.local.json")
+	write(t, settings, `{"hooks":{"PreToolUse":[{"matcher":"Write|Edit|Bash","hooks":[{"type":"command","command":"/x/onsetter hook"}]}]}}`)
+
+	out, err := runStatus(t, bin, repo, settings, t.TempDir(), "status", ".")
+	if err != nil {
+		t.Fatalf("an older install was reported as a problem: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "PostCompact not wired") {
+		t.Errorf("status said nothing about the missing entry:\n%s", out)
+	}
+	if out, err := runStatus(t, bin, repo, settings, t.TempDir(), "install", settings); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	if out, _ := runStatus(t, bin, repo, settings, t.TempDir(), "status", "."); strings.Contains(out, "PostCompact not wired") {
+		t.Errorf("a fresh install still reads as missing it:\n%s", out)
+	}
+}
+
+// An update leaves the previous version's folder in the cache. Only the copy
+// installed_plugins.json names is running, so the old one must neither draw
+// the "/plugin update" advice nor lend its wiring to a newer copy without any.
+func TestStatusReadsTheInstalledPluginVersion(t *testing.T) {
+	const advice = "/plugin update"
+	for _, tc := range []struct {
+		name       string
+		withMCP    []string // versions whose cached copy has .mcp.json
+		orphaned   string
+		record     string // the installed version; "" writes no record
+		configured bool
+		advises    bool
+	}{
+		{"old copy left behind", []string{"0.10.3"}, "", "0.10.3", true, false},
+		{"installed copy is the old one", []string{"0.10.3"}, "", "0.6.0", false, true},
+		{"no record, old copy marked orphaned", []string{"0.10.3"}, "0.6.0", "", true, false},
+		{"no record, nothing marked", []string{"0.10.3"}, "", "", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plugins := filepath.Join(t.TempDir(), ".claude", "plugins")
+			home := filepath.Dir(filepath.Dir(plugins))
+			copyOf := func(v string) string { return filepath.Join(plugins, "cache", "onsetter", "onsetter", v) }
+			for _, v := range []string{"0.6.0", "0.10.3"} {
+				mkdir(t, copyOf(v))
+			}
+			for _, v := range tc.withMCP {
+				write(t, filepath.Join(copyOf(v), ".mcp.json"), `{"mcpServers":{"onsetter":{}}}`)
+			}
+			if tc.orphaned != "" {
+				write(t, filepath.Join(copyOf(tc.orphaned), ".orphaned_at"), "1")
+			}
+			if tc.record != "" {
+				write(t, filepath.Join(plugins, "installed_plugins.json"),
+					`{"version":2,"plugins":{"other@x":[{"installPath":"/nope"}],"onsetter@onsetter":[{"scope":"user","installPath":"`+copyOf(tc.record)+`"}]}}`)
+			}
+
+			repo := t.TempDir()
+			mkdir(t, filepath.Join(repo, ".git"))
+			out, _ := runStatus(t, buildBinary(t), repo, filepath.Join(home, "none.json"), home, "status", ".")
+			if got := strings.Contains(out, "MCP server wiring: configured"); got != tc.configured {
+				t.Errorf("configured = %v, want %v:\n%s", got, tc.configured, out)
+			}
+			if got := strings.Contains(out, advice); got != tc.advises {
+				t.Errorf("advises an update = %v, want %v:\n%s", got, tc.advises, out)
+			}
+		})
 	}
 }

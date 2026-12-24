@@ -24,8 +24,10 @@ lifetime; `Write`/`Edit`/`Bash`/`Read` are the same trust boundary either
 way, one-shot process or persistent one. The manual Go-binary install is
 unaffected — still one process per call.
 
-**What it reads.** The `CLAUDE.md` and `CLAUDE.local.md` files between an
-edited file and its repository root, the pending tool call on stdin, and —
+**What it reads.** The `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` files between an
+edited file and its repository root (an `AGENTS.md` even where Claude Code
+itself skips it for a `CLAUDE.md`, so read both in a repository you didn't
+write), the pending tool call on stdin, and —
 only when an ask sets `requires:` — whether a named executable exists. That
 name comes from the `CLAUDE.md`, the same trust boundary as everything else
 here: a bare name is resolved by searching `$PATH`, the same as a shell
@@ -57,7 +59,8 @@ the request timing out) makes the `evokes:` ask not fire; it never blocks the
 edit or surfaces an error to the model.
 
 **What it writes.** Files per session under `~/.cache/onsetter/sessions/`:
-one holding rule-identity hashes and how many times each has fired, and a
+one holding rule-identity hashes and how many times each has fired (with a
+short hash of the subagent's id beside a reminder shown to a subagent), and a
 `.paths` sidecar holding the absolute
 path of every file `Write`, `Edit`, or the `Bash` touch-observer has seen
 written this session — no file contents, no prompt text, no shell command
@@ -66,7 +69,10 @@ this file's counterpart touched." Under the plugin's `mcp_tool` hook there is
 a third, a `.calls` journal: one line per tool call that fired an ask or
 touched a new path, holding the call's `tool_use_id`, the same hashes and
 that one path, so a call Claude Code retries is answered as its first attempt
-was. `onsetter install` writes
+was. A `PostCompact` hook drops the compacted agent's reminder entries from the
+first file; it
+receives the compaction summary on stdin under the manual install, and
+neither uses nor stores it. `onsetter install` writes
 `~/.claude/settings.local.json` and
 leaves a timestamped backup beside it. `onsetter warm` writes
 `~/.cache/onsetter/embeddings.json`: the literal text of every `evokes:`

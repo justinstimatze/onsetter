@@ -205,3 +205,32 @@ func TestInstallReadIsOptInAndReversible(t *testing.T) {
 		t.Errorf("a plain re-install left %d onsetter hook entries, want 1 (Read should be dropped)", n)
 	}
 }
+
+// PostCompact is wired beside PreToolUse and converges the same way, and an
+// entry somebody else put on that event is not onsetter's to touch.
+func TestInstallWiresPostCompactAndKeepsOthers(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.local.json")
+	const other = `{"hooks":{"PostCompact":[{"hooks":[{"type":"command","command":"/bin/other-tool"}]}]}}`
+	if err := os.WriteFile(settings, []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := cmdInstall([]string{settings}); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+	}
+	b, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(findOnsetterEntries(root, "PostCompact")); got != 1 {
+		t.Errorf("two installs left %d onsetter entries on PostCompact, want 1", got)
+	}
+	if !strings.Contains(string(b), "/bin/other-tool") {
+		t.Errorf("install dropped another tool's PostCompact hook:\n%s", b)
+	}
+}
