@@ -76,7 +76,7 @@ func Open(id string) *Store {
 		}
 	}
 
-	seen, err := readSeen(s.path)
+	seen, err := s.readSeenShared()
 	if err != nil {
 		// First sighting of this session; a good moment to sweep old ones,
 		// since it happens once per session rather than once per edit.
@@ -88,9 +88,22 @@ func Open(id string) *Store {
 	return s
 }
 
-// readSeen parses the on-disk key:count format. Shared by Open, which reads
-// it once at session start, and Record, which rereads it under a lock so a
-// concurrent writer's counts are never clobbered.
+// readSeenShared reads the counts while no writer is partway through them. A
+// write truncates the file and then fills it, so an unlocked read could find
+// it empty and take every reminder for one never shown. With no lock file yet
+// there has been no writer to wait for, and a lock that can't be had is read
+// past, as Record writes past it.
+func (s *Store) readSeenShared() (map[string]int, error) {
+	if f, err := os.Open(s.path + ".lock"); err == nil {
+		defer f.Close()                           // releases the lock with it
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_SH) //nolint:gosec // G115: fd never approaches uintptr's range; unix.Flock requires int
+	}
+	return readSeen(s.path)
+}
+
+// readSeen parses the on-disk key:count format. Its callers hold the lock:
+// Open a shared one, and Record and Rearm the exclusive one, so a concurrent
+// writer's counts are never clobbered.
 func readSeen(path string) (map[string]int, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -252,9 +265,10 @@ func (s *Store) writeSeen() {
 }
 
 // Rearm forgets every reminder shown so far to one agent, or to the main
-// session when agentID is blank, so each can be shown to it once more. It is for a compaction: a reminder is suppressed because its sentence
-// is already in the model's context, and a compaction is the moment that
-// stops being true.
+// session when agentID is blank, so each can be shown to it once more. It is
+// for a compaction: a reminder is suppressed because its sentence is already
+// in the model's context, and a compaction is the moment that stops being
+// true.
 //
 // Only that agent's reminders are dropped, the keys ReminderKey made for it:
 // nobody else's context was compacted. A matched ask was never

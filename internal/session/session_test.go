@@ -419,3 +419,39 @@ func TestReminderKeyForTheMainSessionIsTheBareID(t *testing.T) {
 		}
 	}
 }
+
+// A writer truncates the file before filling it, so a reader that doesn't
+// wait for the lock can find it empty and take every reminder for unshown.
+func TestOpenNeverReadsAHalfWrittenFile(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reminder := ReminderKey("abc123", "a1")
+	Open("busy").Record(reminder)
+	matched := make([]string, 200) // big enough that a write takes a while
+	for i := range matched {
+		matched[i] = Key("def456", "m"+strconv.Itoa(i), "")
+	}
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				Open("busy").Record(matched...)
+			}
+		}
+	}()
+	missed := 0
+	for range 2000 {
+		if !Open("busy").Fired(reminder) {
+			missed++
+		}
+	}
+	close(stop)
+	<-done
+	if missed > 0 {
+		t.Errorf("%d of 2000 opens missed a reminder already recorded", missed)
+	}
+}

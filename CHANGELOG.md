@@ -39,6 +39,13 @@
   2.1.358 has a subagent write one file and the main session another: both
   got the reminder with the field sent, and only the subagent did without it.
 
+- **A reminder is no longer repeated because another call was writing the
+  session file.** A write empties the file before filling it, and a call that
+  read it in between took every reminder for unshown. Reads now wait for the
+  write to finish. With 20 agents making 40 tool calls at a time against a
+  real `onsetter serve`, 689 of 1,800 calls repeated a reminder their agent
+  had already been shown before this, and none did after.
+
 - **A reminder is shown again after a compaction.** An ask with no content
   gate fires once per session on the reasoning that its sentence is already
   in context, and a compaction is when that stops being true: the store went
